@@ -53,7 +53,8 @@ def _ctx(sim, agent):
 
 
 def _starts(ctx):
-    return {a["action_args"]["structure_type"]: a for a in ctx.action_affordances if a["action_type"] == A.START_CONSTRUCTION.value and a.get("start_mode") == "new_project"}
+    # the civilian start of each type (a house also has a pink-floor VIP variant, task package v2)
+    return {a["action_args"]["structure_type"]: a for a in ctx.action_affordances if a["action_type"] == A.START_CONSTRUCTION.value and a.get("start_mode") == "new_project" and not a.get("vip_floor")}
 
 
 def _served(aff):

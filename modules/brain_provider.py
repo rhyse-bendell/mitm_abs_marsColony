@@ -11,6 +11,7 @@ responses, timeouts, or degraded backend states.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -1822,10 +1823,50 @@ class RuleBrain(BrainProvider):
         for i, a in enumerate(sorted_affordances):
             if a.get("design_slot"):
                 committed = resolve_design_variant(a, sorted_affordances, held, task_id, seed_key)
-                if committed is not a:
+                if committed is not a or self._substitutes_for_unavailable(committed, held, task_id):
                     key = f"{i}:{a.get('action_type')}"
                     if key in action_scores:
                         action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
+
+    @staticmethod
+    def _substitutes_for_unavailable(choice, held, task_id) -> bool:
+        """True when the committed option is one this agent's DIK rules out, picked only because every option it considers right is
+        unavailable (typed materials ran out). The Procedural Baseline does not knowingly build a wrong option; it leaves the slot."""
+        if not choice.get("materials_needed") and choice.get("material_available") is not False and not choice.get("design_slot"):
+            return False
+        from modules.construction_spec import load_construction_specs
+
+        specs = load_construction_specs(Path(__file__).resolve().parents[1] / "config" / "tasks" / str(task_id))
+        spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
+        if spec is None:
+            return False
+        consistent = set(spec.options_consistent_with(held or ()))
+        return bool(consistent) and choice.get("design_option") not in consistent
+
+    VIP_FLOOR_BASIS = ("D_ARCH_VIP_FLOOR_PINK", "D_SHARED_PHASE2_TARGET")
+
+    def _apply_vip_floor_policy(self, action_scores, sorted_affordances, context_packet, *, is_request) -> None:
+        """Procedural rule for the VIP (pink-floor) house variant: considered only when this agent holds both that VIPs want pink floors
+        and that VIPs arrive (``VIP_FLOOR_BASIS``). Without both, the variant is scored down. With both, VIP and civilian variants of the
+        same start are a tie broken by a stable per-agent hash, never by list order."""
+        vip = [(i, a) for i, a in enumerate(sorted_affordances) if a.get("vip_floor")]
+        if not vip:
+            return
+        held, _task_id, seed_key = self._design_policy_inputs(context_packet, is_request)
+        grounded = all(e in held for e in self.VIP_FLOOR_BASIS)
+        for i, a in vip:
+            if grounded:
+                pick_vip = int(hashlib.sha1(f"{seed_key}:{a.get('target_id')}:{len(held)}".encode()).hexdigest(), 16) % 2 == 0
+                if pick_vip:
+                    for j, b in enumerate(sorted_affordances):
+                        if b is not a and not b.get("vip_floor") and b.get("action_type") == a.get("action_type") and b.get("target_id") == a.get("target_id") and (b.get("action_args") or {}).get("structure_type") == (a.get("action_args") or {}).get("structure_type"):
+                            key = f"{j}:{b.get('action_type')}"
+                            if key in action_scores:
+                                action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
+                    continue
+            key = f"{i}:{a.get('action_type')}"
+            if key in action_scores:
+                action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
 
     def _policy_core(self, context_packet, *, control_state: dict[str, Any] | None = None, is_request: bool = False) -> dict[str, Any]:
         # Authoritative fallback controller pipeline:
@@ -1914,6 +1955,7 @@ class RuleBrain(BrainProvider):
             startup_required_pending=frozenset(startup_pending),
         )
         self._apply_design_choice_policy(action_scores, sorted_affordances, context_packet, is_request=is_request)
+        self._apply_vip_floor_policy(action_scores, sorted_affordances, context_packet, is_request=is_request)
         preferred_for_mode = set(self.MODE_ACTION_PREFERENCES.get(selected_mode, {}).keys())
         legal_non_preferred = sorted(
             {

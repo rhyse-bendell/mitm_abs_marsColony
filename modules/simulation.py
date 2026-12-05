@@ -1834,6 +1834,8 @@ class SimulationState:
                 "resource_piles": piles,
                 "bridges": bridges,
                 "site_capacity": construction.get_site_capacity_summary(),
+                "materials": construction.materials_summary() if hasattr(construction, "materials_summary") else None,
+                "pending_material_needs": {pid: p.get("material_need") for pid, p in sorted(construction.projects.items()) if isinstance(p, dict) and p.get("material_need")},
             },
             "task_condition": getattr(self, "task_condition", None),
             "experimenter_rubric": {

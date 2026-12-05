@@ -148,6 +148,15 @@ class AgentActionGate:
         # Read-only legality: a transport needs a brick source to pick up from.
         nodes = getattr(getattr(getattr(sim_state, "environment", None), "construction", None), "resource_nodes", None)
         carrying = int((((getattr(agent, "transport_state", None) or {}).get("carrying")) or {}).get("quantity", 0) or 0)
+        material = str(decision_action_args(decision).get("material") or "").strip()
+        if material and material != "bricks":
+            construction = getattr(getattr(sim_state, "environment", None), "construction", None)
+            outstanding = construction.outstanding_materials(decision.target_id) if hasattr(construction, "outstanding_materials") else {}
+            if int(outstanding.get(material, 0) or 0) <= 0:
+                return ActionGateResult(False, decision, blockers=["project_does_not_need_material"], target_id=decision.target_id)
+            if carrying <= 0 and not construction.material_piles(material):
+                return ActionGateResult(False, decision, blockers=["no_pickup_resource_source"], target_id=decision.target_id, metadata={"material": material})
+            return self._pass(decision)
         if carrying <= 0 and isinstance(nodes, dict) and not any(int(getattr(pile, "quantity", 0) or 0) > 0 for pile in nodes.values()):
             return ActionGateResult(
                 False,

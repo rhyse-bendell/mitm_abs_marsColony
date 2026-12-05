@@ -1,0 +1,19 @@
+structure_type,slot_id,option,material,units,per_size_unit,note
+greenhouse,soil_composition,brown_dirt_and_green_plate,soil_dirt,1,True,one brown 2x2 per soil unit
+greenhouse,soil_composition,brown_dirt_and_green_plate,soil_grass,1,True,one light green 2x2 plate (or two 1x4) per soil unit
+greenhouse,soil_composition,brown_dirt_only,soil_dirt,1,True,
+greenhouse,soil_composition,green_plate_only,soil_grass,1,True,
+greenhouse,cover,clear_glass,glass,1,True,glass over each soil unit
+greenhouse,food_connector_colour,dark_green,food_line,1,False,
+greenhouse,food_connector_colour,dark_blue,water_line,1,False,wrong colour still uses up that colour
+water_generator,foundation,gray_blocks,foundation,4,False,4x4 grey footprint
+water_generator,water_stack,two_by_two_translucent_blue_two_high,water_body,8,False,2x2 layout of 2x2 bricks per layer
+water_generator,water_stack,two_by_two_translucent_blue_one_high,water_body,4,False,
+water_generator,water_stack,two_by_two_translucent_blue_three_high,water_body,12,False,
+water_generator,water_connector_colour,dark_blue,water_line,1,False,
+water_generator,water_connector_colour,dark_green,food_line,1,False,
+food_connector,food_connector_colour,dark_green,food_line,1,False,
+food_connector,food_connector_colour,dark_blue,water_line,1,False,
+water_connector,water_connector_colour,dark_blue,water_line,1,False,
+water_connector,water_connector_colour,dark_green,food_line,1,False,
+house,vip_floor,pink,vip_floor,1,True,a pink floor makes the house VIP housing (not a compliance slot)
