@@ -58,7 +58,7 @@ def test_each_element_that_states_the_whole_requirement_yields_only_compliant_ch
 EXPECTED_RULED_OUT = {
     ("floor_wall_colour", "D_ARCH_FLOOR_SINGLE_COLOR"): {"mixed_floor"},
     ("floor_wall_colour", "D_ARCH_WALLS_CEILING_DIFF_COLOR"): {"single_solid_floor_walls_same"},
-    ("airlock_opening", "D_ARCH_HOUSE_ENCLOSED"): set(),  # "otherwise completely enclosed" says nothing about the opening's size
+    ("airlock_opening", "D_ARCH_HOUSE_ENCLOSED"): {"no_opening"},  # enclosed = roofed with a point of egress (Rhyse), so it needs an opening but not its size
     ("soil_composition", "D_BOT_SOIL_BROWN_2X2"): {"green_plate_only"},
     ("soil_composition", "D_BOT_SOIL_GREEN_2X2"): {"brown_dirt_only"},
     ("water_stack", "D_ENG_WATERGEN_BLUE_ON_GRAY"): {"non_translucent"},
