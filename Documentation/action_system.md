@@ -35,15 +35,15 @@ Catalog identity fields are derived from enum members (`entry.action.value` / `e
    - `RuleBrain.FALLBACK_ACTION_ORDER`
    - consistency checks against catalog are enforced via `validate_rulebrain_action_references(...)`
 
-4. **Planner payload normalization / alias handling**
-   - `OllamaLocalBrainProvider._normalize_action_type(...)`
-   - uses catalog aliases via `normalize_action_alias(...)`
-   - supports explicit aliases and rejects ambiguous aliases like `build`
+4. **Controller selection / normalization**
+   - `ControllerSpec` selects the per-agent `PilotAdapter`.
+   - `controller_context.partition_affordances` separates executable candidates from blocked informational candidates for both supported controllers; the gate rechecks at execution.
+   - Local Ollama selects a supplied `affordance_id` (not an arbitrary action name) in `ollama_pilot.py` / `ollama_prompt.py`; structured arguments may only repeat the selected affordance. Catalog alias normalization remains for compatibility and rejects ambiguous aliases such as `build`; the old `OllamaLocalBrainProvider` parser is not the production Local Ollama route.
 
 5. **Translation to runtime action dicts**
    - `Agent._translate_brain_decision_to_legacy_action(...)`
    - converts planner action to executor-friendly dict (`type`, `duration`, `target`, `project_id`, etc.)
-   - can downgrade or reject on missing requirements
+   - reports missing requirements and may block execution; must not silently substitute a different substantive Pilot action or target
 
 6. **Legality + execution**
    - legality/readiness checks in translation and construction gating helpers
@@ -86,3 +86,11 @@ Only two actions use it so far (other legacy argument hacks, e.g. transport dura
 - `connect_structures`: `{"connector_project_id", "endpoint_a_id", "endpoint_b_id"}`. A connector project must first be started and built; connecting never creates one.
 
 Compatibility: the retired packed `target_id = "connector|a|b"` is still read, but only at `BrainDecision` construction (`__post_init__`), where it is converted into `action_args` and cleared, so everything downstream sees a single representation.
+
+## Exact target, authority and connector lifecycle (current)
+
+Project-specific transport, untyped START, CONTINUE, VALIDATE and REPAIR target exact project IDs (or `bridge_bc` where applicable). Legacy aliases can resolve only when unambiguous; the Mecha must not choose a different project or information source. Query/probe paths never create projects. A legitimate blocked action is reported, not rescued by middleware strategy.
+
+Connector order is START -> build -> explicit CONNECT -> VALIDATE. Endpoint-less connectors may be started and built speculatively but cannot validate; duplicate/self/wrong-kind links are refused. Food: greenhouse to housing; water: generator to housing or greenhouse. Physical links and effective service are distinct; overconnection remains observable, not silently optimized. See [canonical task truth](../config/tasks/mars_colony/CANONICAL_TASK_TRUTH.md).
+
+Use decision episodes rather than movement/execution ticks as independent choices. A completed validation attempt reports passed/failed separately from execution completion. See [final checkpoint](checkpoints/2026-10-25_core_simulator_FINAL_READY.md) and [generic contract](generic_brain_contract.md).

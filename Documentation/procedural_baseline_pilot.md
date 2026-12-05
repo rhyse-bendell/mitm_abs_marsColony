@@ -1,17 +1,9 @@
 # Procedural Baseline Pilot
 
-- Preferred name: **Procedural Baseline Pilot**.
-- Legacy code name: `RuleBrain`.
-- Internal ID: `procedural_baseline`.
-- Legacy alias: `rule_brain`.
+Preferred name: **Procedural Baseline Pilot**. Internal controller ID: `procedural_baseline`. Legacy code name and backend alias: `RuleBrain` / `rule_brain`.
 
-Deterministic coded pilot with modes, methods, fallback policies, and scaffolds.
-Experimentally manipulable pilot capabilities include:
-- `communication_propensity`
-- `help_tendency`
-- `artifact_consultation_tendency` / `artifact_externalization_tendency`
-- `validation_thoroughness`
-- `build_readiness_sensitivity`
-- `mismatch_detection_sensitivity`
+Coded hierarchical mode/method/step policy with seeded stochastic action selection (not an invariant sequence across revisions). `ProceduralBaselinePilotAdapter` in modules/procedural_baseline_pilot.py delegates to the provider in brain_provider.py. It chooses an action family then a variant so duplicating equivalent affordances does not inflate family probability. Both main selection and fallback select from `controller_context.partition_affordances` (October 25 cleanup). Blocked affordances remain information; the ActionGate rechecks at execution. Pilot-specific blocked-action recovery is not generic Mecha strategy.
 
-Compared with LLM pilots: same mecha, same environment, different pilot reasoning/capability profile.
+Experimental profiles independently control seven constituents, plus residual legacy mechanisms such as communication propensity, consultation, teammate-model accuracy, rule accuracy and validation/readiness sensitivities. See [parameter layers](parameter_layers.md) and [experimental protocol](EXPERIMENTAL_PROTOCOL.md). Defaults and weights are hypotheses, not human-calibrated scores.
+
+Compare with Local Ollama using the same Mecha, world rules and legitimate context. Never let an LLM agent silently use this Pilot as fallback. Poor baseline performance is a characterization observation, not a justification for hidden rescue or tuning to win.

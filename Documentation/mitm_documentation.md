@@ -1,5 +1,7 @@
 # Modeling Macrocognition in Teams Through an Agent-Based Mars Colony Testbed: Theory, Architecture, Measurement, and Experimental Use
 
+> **Status: historical scientific/technical design reference (April 22, 2026).** Retained for the theoretical rationale, expanded MITM model, measurement concepts and original design intent. Runtime descriptions, quickstart, controller selection, fallback, parameter resolution and roadmap below describe an earlier implementation; they are not the current operating contract. For current behavior, read [Developer handoff](HANDOFF.md) and the [October 25 final-readiness checkpoint and addendum](checkpoints/2026-10-25_core_simulator_FINAL_READY.md). Do not implement historical roadmap items without checking current code and researcher approval.
+
 ## Front Matter
 
 ### Title Page

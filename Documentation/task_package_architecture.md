@@ -1,5 +1,7 @@
 # Task Package Architecture
 
+> **Current task-package boundary.** See [canonical task truth](../config/tasks/mars_colony/CANONICAL_TASK_TRUTH.md), including unresolved source discrepancies; controller and action authority are specified in [action_system.md](action_system.md).
+
 ## Engine vs task package boundary
 
 The **engine** (modules in `modules/`) remains the generalized MITM simulator and keeps:
@@ -35,7 +37,7 @@ Task packages do **not** generate new action enums. Instead task config controls
 
 Runtime integration:
 - `BrainContextBuilder` filters legal affordances by task action availability.
-- `Agent` applies task action durations/parameters and falls back to `wait` if an action is disabled for role.
+- `Agent` applies task action durations/parameters; the action gate and controller context report unavailable/blocked actions. An unavailable action must not become a silent substitute substantive action.
 
 ## Adding a new non-Mars task package
 

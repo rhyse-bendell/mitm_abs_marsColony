@@ -1,5 +1,7 @@
 # Development state checkpoint (2026-10-14, consult-loop + knowledge-grounded support reasoning)
 
+> **Chronological engineering log, not a current task queue.** Later entries supersede earlier ones, including the initial local/pushed statuses and the old 'remaining queue'. The current handoff anchor is the [2026-10-25 FINAL_READY checkpoint including its addendum](checkpoints/2026-10-25_core_simulator_FINAL_READY.md); start with [HANDOFF.md](HANDOFF.md). Recheck live Git refs and local worktree before acting. Preserve this log as provenance rather than deleting historical findings.
+
 Handoff snapshot: all work through the connector-authority cleanup (`5abe9b0`/`dafbf51`) is on `origin/main`; the structured `action_args` + typed-START patch is pushed (`b6bb640`, `d77feea`); the project-addressed-taskwork (`5cf7bc9`) and family-then-variant selection (`b1a2bda`) commits are LOCAL, awaiting review before any push. Untracked: `CLAUDE.md` only (do not add). `stash@{0}` ("local action_schema header comment") must stay untouched. The Pilot can now start every task structure type (typed START), so the former no-way-to-start-provider/connector-structures stall is closed at the ACTION level; projects can now be started, fed, built and validated by exact id (see the project-addressed section); houses still do not validate in baseline runs only because the Procedural Baseline has no policy for connecting supports (connect_structures is offered but never chosen). Resume with the queue below.
 
 ## Established (pushed unless noted)

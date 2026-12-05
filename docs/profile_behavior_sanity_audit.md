@@ -1,5 +1,7 @@
 # Mars Colony Profile Behavioral Sanity Audit
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](../Documentation/HANDOFF.md), [current experimental protocol](../Documentation/EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](../Documentation/checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## Audit plan
 1. Inspect how construct/profile values are loaded and mapped into mechanism/hook effects.
 2. Confirm existing metrics and event streams relevant to epistemic, team, and task outcomes.
