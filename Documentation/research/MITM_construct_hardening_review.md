@@ -1,3 +1,5 @@
+> **Chronological research record:** Part A (below) is the **pre-implementation audit** and contains then-correct claims that Parts 4/5 and the request/reply response were still proposed. **Part B, near the end of this file, supersedes those pending-state statements**: the research branch implemented the approved request ledger, independent knowledge externalization, specification choices, validity separation and tests. Read [current contract](MITM_contracts.md), [validation status](VALIDATION_STATUS.md) and [handoff](../HANDOFF.md) before initiating new work. Preserve both parts for scientific provenance.
+
 # MITM construct hardening review
 
 Branch `research/mitm-construct-hardening`, from frozen `main = aba5f04` (main is unchanged and is not merged here).

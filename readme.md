@@ -2,6 +2,8 @@
 
 ## Executive Overview
 
+> **Handoff map:** [Documentation index](Documentation/README.md) · [Developer handoff](Documentation/HANDOFF.md) · [Current architecture](Documentation/ARCHITECTURE_MAP.md) · [Research-readiness ledger](Documentation/research/VALIDATION_STATUS.md) · [Non-destructive cleanup audit](Documentation/CLEANUP_AUDIT.md). The remote research branch has newer *scientific model semantics* than frozen `main`; historic documentation below may describe capabilities across versions.
+
 `mitm_abs_marsColony` is a research-oriented agent-based simulation (ABS) testbed for studying **macrocognition in teams** using a Mars colony construction scenario as the current task package. It models not only movement and task execution, but also distributed information access, DIK (Data-Information-Knowledge) progression, communication, externalization, and validation under role constraints.
 
 The core scientific purpose is to treat teams as **epistemic systems**: outcomes depend on what agents can access, infer, share, externalize, and repair—not just whether they can physically perform actions. In this repository, colony construction is coupled to knowledge support, explicit readiness gates, and validation logic, so “success” is constrained by both taskwork and cognition.
@@ -63,7 +65,7 @@ Task Package (CSV/JSON) -> Environment + Agents + Construction + DIK Rules
 
 Key code/files:
 - `modules/environment.py`
-- `modules/grid_manager.py`
+- `modules/grid_manager.py` (legacy grid helper; runtime usage requires verification — see cleanup audit)
 - `config/tasks/mars_colony/zones.csv`
 - `config/tasks/mars_colony/interaction_targets.csv`
 - `config/tasks/mars_colony/resource_nodes.csv`
@@ -220,8 +222,8 @@ This supports transparent rule-based execution today while preserving a stable c
 Backend selection is an explicit experimental variable:
 
 - **RuleBrain**: baseline policy with explicit methods/modes and interpretable mechanics.
-- **LLM pathways**: OpenAI-compatible local endpoint support and configurable fallback.
-- **Fallback controls**: degraded-mode timing, retries, and productive safe-action fallbacks.
+- **LLM pathways**: local Ollama via the `local_ollama` per-agent PilotAdapter and loopback-only endpoint; failed generative decisions follow explicit stop/idle failure policies, not silent procedural substitution.
+- **Controller failure controls**: resource governor, prompt/response validation, retries, and explicit stop/idle failure policy; procedural behavior is a separate controller.
 
 Example questions enabled by this architecture:
 
@@ -274,27 +276,20 @@ Analysis support exists through in-repo loaders/widgets/plots and aggregation ut
 
 ---
 
-## Current Status
+### Orientation and reproducibility
 
-### Implemented / active
+For development takeover, read [the handoff guide](Documentation/HANDOFF.md), [copyable orientation prompt](Documentation/DEVELOPER_ORIENTATION_PROMPT.md), [experimental protocol](Documentation/EXPERIMENTAL_PROTOCOL.md) and [non-destructive cleanup audit](Documentation/CLEANUP_AUDIT.md).
 
-- Task-package-driven Mars Colony model (DIK, rules, goals, methods, environment).
-- Role-based constrained information access.
-- Construction system with readiness/validation state progression.
-- Team artifact/knowledge externalization manager.
-- Modular brain routing with RuleBrain baseline + local OpenAI-compatible support.
-- GUI and headless execution pathways.
-- Rich runtime logging, metrics, and test coverage across core subsystems.
+**Preserve experiment records:** `python scripts/run_experiment.py --seed 2 --duration 150 --profile-mode compact_panel --teamwork 0.5 --taskwork 0.5 --project-root Outputs/handoff_smoke`. Without `--project-root`, this single-run entry point uses a temporary directory which is removed when the run ends; `--out` alone retains only the summary. The output directory `Outputs/` is Git-ignored. Local Ollama is an independently assigned controller using `controller_context/2`, never a silent RuleBrain fallback.
 
-### In progress / active refinement
+## Current Status — version-specific
 
-- Commitment/focus and metacognitive regulation tuning.
-- Policy calibration for improved convergence and fewer no-effect loops.
-- Richer construction semantics and repair dynamics.
-- Expanded scenario/task packages beyond current Mars configuration.
-- Further backend robustness and comparative evaluation workflows.
+This repository has **two distinct scientific versions**: frozen `main = aba5f04`, the October 25 engineering baseline, and `research/mitm-construct-hardening = 3ac77d5` (remote branch at documentation review), which implements request/reply ledgers, independent knowledge externalization, evidence-grounded teammate beliefs, and knowledge-dependent construction specifications. **Do not compare outcome levels across versions as if rules, durations and correctness semantics were unchanged.**
+
+The hardening branch has reported focused regression/probe evidence but **not confirmatory MITM construct validation or human-team correspondence**. Existing test suites include pre-existing failures; use a documented baseline comparison. See [development handoff](Documentation/HANDOFF.md), [research status](Documentation/research/VALIDATION_STATUS.md), and [documentation index](Documentation/README.md). Historical `DEVELOPMENT_STATE.md` and checkpoint files are archives, not an active launch checklist.
 
 ---
+
 
 ## Repository Structure
 
@@ -312,6 +307,8 @@ Analysis support exists through in-repo loaders/widgets/plots and aggregation ut
 ---
 
 ## How to Run
+
+The commands below apply to the checked-out branch. **Python and dependencies are required, and tests are not currently all green.** See [handoff](Documentation/HANDOFF.md) for versioned behavior, historical regression state, and research data that are not tracked by Git.
 
 ### 1) Install dependencies
 
@@ -350,7 +347,7 @@ python -m pytest -q
 
 ### 5) Headless batch execution (programmatic)
 
-Use `modules.headless_runner.run_batch_experiment(settings, ...)` from Python to execute repeated runs without GUI.
+Use `modules.headless_runner.run_batch_experiment(settings, ...)` from Python or `python scripts/run_experiment.py --help` for one headless experimental condition. For the procedural characterization tool, run `python scripts/characterization_batch.py --list-conditions`. Treat the tool's default 600-s sessions as screening, not full-mission outcomes.
 
 ---
 

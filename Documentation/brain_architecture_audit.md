@@ -1,5 +1,7 @@
 # Brain-Backed Decision Routing Audit
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](HANDOFF.md), [current experimental protocol](EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## Live call path (current implementation)
 1. `SimulationState.update(...)` updates environment state and proximity communication, then calls `agent.update(dt, environment, sim_state=self)` for each agent.
 2. `Agent.update(...)` always updates physiology and DIK acquisition first (`update_physiology`, `update_knowledge`).

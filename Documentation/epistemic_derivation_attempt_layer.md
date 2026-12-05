@@ -1,5 +1,7 @@
 # Epistemic derivation-attempt layer (minimal mechanism-driven slice)
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](HANDOFF.md), [current experimental protocol](EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## What changed
 
 Epistemic transitions now follow an **eligibility -> attempt -> success/failure** path instead of guaranteed firing once prerequisites are present.

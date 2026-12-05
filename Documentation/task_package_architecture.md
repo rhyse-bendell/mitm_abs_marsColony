@@ -54,3 +54,8 @@ Runtime integration:
 - Mars remains the default task id.
 - Engine modules still include conservative fallbacks if task package content is absent.
 - Existing GUI and headless startup flows continue to run against default Mars package.
+## Research-branch construction specifications
+
+The scientific-hardening branch adds optional `construction_specs.csv` per task package. Each source-grounded `structure_type`/`component` slot defines offered options, environment-authoritative compliant options, and requirement DIK identifiers. **Pilots select explicit design choices; middleware does not select a compliant default.** Execution may introduce a slip, construction records realized features, and validation does not mutate physical correctness. The Mars task has 14 slots. See [architecture map](ARCHITECTURE_MAP.md) and [research contract](research/MITM_contracts.md).
+
+Task data represent the implemented model at a given SHA; they do not automatically override final experimenter/participant source materials when a discrepancy is discovered. Adjudicate task-source differences explicitly and version the change.
