@@ -1,8 +1,10 @@
 """Characterization of the Procedural design-choice rule (resolve_design_variant) against what the held DIK actually states.
 
-Full, irrelevant and no knowledge behave as intended. The PARTIAL cases document a known epistemic over-grant of the any-of rule
-(see Documentation/research/MITM_full_mission_feasibility.md): they pin the CURRENT behaviour so a later correction flips them on purpose.
-The 'auditor reading' of which element is insufficient alone lives in the audit script, not in the engine.
+Full, irrelevant and no knowledge behave as intended. PARTIAL knowledge used to be an epistemic over-grant (the any-of rule handed a
+holder of one half of a compound requirement the compliant answer; see Documentation/research/MITM_full_mission_feasibility.md).
+Since the correction, ``construction_specs.csv`` declares per partial element which options it rules out, and the Pilot draws only
+among the options its held elements leave open. INSUFFICIENT_ALONE below is the auditor's independent reading; the tests check the
+task package agrees with it.
 """
 import csv
 from pathlib import Path
@@ -52,13 +54,54 @@ def test_each_element_that_states_the_whole_requirement_yields_only_compliant_ch
         assert _picks(st, sp, {eid}) <= set(sp.compliant)
 
 
+# Auditor's reading of what each insufficient element, alone, does exclude (from its wording in dik_elements.csv).
+EXPECTED_RULED_OUT = {
+    ("floor_wall_colour", "D_ARCH_FLOOR_SINGLE_COLOR"): {"mixed_floor"},
+    ("floor_wall_colour", "D_ARCH_WALLS_CEILING_DIFF_COLOR"): {"single_solid_floor_walls_same"},
+    ("airlock_opening", "D_ARCH_HOUSE_ENCLOSED"): set(),  # "otherwise completely enclosed" says nothing about the opening's size
+    ("soil_composition", "D_BOT_SOIL_BROWN_2X2"): {"green_plate_only"},
+    ("soil_composition", "D_BOT_SOIL_GREEN_2X2"): {"brown_dirt_only"},
+    ("water_stack", "D_ENG_WATERGEN_BLUE_ON_GRAY"): {"non_translucent"},
+}
+
+
+def test_the_task_package_declares_exactly_the_audited_partial_elements():
+    declared = {(sp.slot_id, eid) for _st, sp in SLOTS for eid, _r in sp.partial_rules_out}
+    assert declared == INSUFFICIENT_ALONE == set(EXPECTED_RULED_OUT)
+
+
 @pytest.mark.parametrize("slot_id,eid", sorted(INSUFFICIENT_ALONE))
-def test_partial_knowledge_currently_yields_compliant_choice_only_CHARACTERIZATION_OF_OVERGRANT(slot_id, eid):
+def test_partial_knowledge_leaves_exactly_the_options_it_does_not_rule_out(slot_id, eid):
     st, sp = next((s, p) for s, p in SLOTS if p.slot_id == slot_id)
-    assert _picks(st, sp, {eid}) <= set(sp.compliant)  # unearned: the element alone leaves a non-compliant option licensed
+    expected = set(sp.options) - EXPECTED_RULED_OUT[(slot_id, eid)]
+    assert _picks(st, sp, {eid}, n=120) == expected
+    assert not expected <= set(sp.compliant)  # partial knowledge no longer licenses only the compliant answer
+    assert not sp.requirement_justified({eid})
 
 
 def test_compound_requirements_need_both_halves_for_a_justified_choice():
     st, sp = next((s, p) for s, p in SLOTS if p.slot_id == "soil_composition")
     both = {"D_BOT_SOIL_BROWN_2X2", "D_BOT_SOIL_GREEN_2X2"}
     assert _picks(st, sp, both) <= set(sp.compliant)  # jointly they do state the whole requirement
+
+
+def test_both_colour_rules_together_justify_the_compliant_floor_scheme():
+    st, sp = next((s, p) for s, p in SLOTS if p.slot_id == "floor_wall_colour")
+    both = {"D_ARCH_FLOOR_SINGLE_COLOR", "D_ARCH_WALLS_CEILING_DIFF_COLOR"}
+    assert _picks(st, sp, both) == set(sp.compliant) and sp.requirement_justified(both)
+
+
+def test_a_partial_element_cannot_rule_out_a_compliant_option(tmp_path):
+    header = "structure_type,component,slot_id,label,options,compliant,requirement_elements,partial_elements,source\n"
+    row = "house,c,s,l,a|b|c,a,E1|E2,E1>a,src\n"
+    (tmp_path / "construction_specs.csv").write_text(header + row, encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot rule out a compliant option"):
+        load_construction_specs(tmp_path)
+
+
+def test_a_package_without_the_partial_column_treats_every_element_as_fully_specifying(tmp_path):
+    header = "structure_type,component,slot_id,label,options,compliant,requirement_elements,source\n"
+    row = "house,c,s,l,a|b|c,a,E1,src\n"
+    (tmp_path / "construction_specs.csv").write_text(header + row, encoding="utf-8")
+    sp = load_construction_specs(tmp_path)["house"]["c"]
+    assert sp.options_consistent_with({"E1"}) == ("a",) and sp.options_consistent_with(set()) == ("a", "b", "c")
