@@ -23,6 +23,8 @@
 - A later **six-run, 3,000-s feasibility design** (N/PUSH_HIGH × seeds 0/1/4) was reported in a local Claude conversation as **only two runs analyzed** before a time limit. Its `Documentation/research/MITM_full_mission_feasibility.md` report and local head `dab6992` were **not present on the inspected GitHub remote**. Do not count those six runs as completed without locating/checking remaining data.
 - 104 non-GUI test files: reported main 103 failed/1048 passed vs research branch 102 failed/1049 passed; 69 new tests passed; **not rerun for this documentation review**.
 
+**Task-fidelity mismatch (confirmed from original Experimenter Script):** Phase 2 human protocol adds 30 civilians and 20 VIPs; the actual `phase_definitions.csv` adds 40 civilians and 20 VIPs. This is an unresolved research design decision, **not** a code fix to perform during handoff. Other source/protocol ambiguities include support/resource allocation, 100+100 brick defaults, spatial/connector abstractions and the operative task score.
+
 ## Essential construct-validity caveats
 
 1. Parameter→proximal effect is not independent evidence of MITM theory; a programmed policy may produce exactly the behavior it was coded to produce.

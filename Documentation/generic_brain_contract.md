@@ -51,7 +51,7 @@ Modules: `ollama_client.py` (loopback-only transport), `ollama_prompt.py` (canon
 - **Single selection path.** Controller identity comes only from `ControllerSpec`. A `brain_backend` string can no longer build an Ollama provider (`create_brain_provider` raises `LegacyOllamaBackendRetiredError`);
   the legacy aliases (`local_http`, `openai_compatible_local`, `ollama_local`, `ollama`) given globally or per agent are ROUTED by `SimulationState` to an equivalent `local_ollama` spec (event
   `legacy_ollama_backend_routed_to_controller_spec`; a non-loopback legacy endpoint is rejected). The GUI no longer offers them.
-- **Connection.** Plain http to 127.0.0.0/8, `::1` or `localhost` only (checked before any socket; env proxies ignored; redirects refused; no credentials). Only `GET /api/version`, `GET /api/tags`, `POST /api/chat`
+- **Connection.** Plain http to 127.0.0.0/8, `::1` or `localhost` only (checked before any socket; env proxies ignored; redirects refused; no credentials). Only `GET /api/version`, `GET /api/tags`, read-only `GET /api/ps`, and `POST /api/chat`
   are ever called: no pull/delete/create, no service start, no API key. Preflight (service reachable + exact installed model tag) runs before the simulation is constructed; failure raises `ControllerUnavailableError`
   (headless) or blocks Start with a dialog (GUI).
 - **Settings (per agent).** `model` (required), `base_url`, `temperature`, `controller_generation_seed` (Ollama `options.seed`), `max_context_tokens` (`num_ctx`), `max_output_tokens` (`num_predict`), `prompt_budget_tokens`,
@@ -73,7 +73,7 @@ Modules: `ollama_client.py` (loopback-only transport), `ollama_prompt.py` (canon
   `controller_error_run_halted`. Durable trace: `logs/controller_decisions.jsonl` (exact system/user prompt, hash, options, budget metadata, every attempt's raw reply/error/latency/Ollama token metadata, parsed affordance/action,
   validation outcome, retry count, wall-clock latency, plus a `translation_outcome` row per decision).
 
-## Canonical controller context (`modules/controller_context.py`, schema `controller_context/1`)
+## Canonical controller context (`modules/controller_context.py`, schema `controller_context/2`)
 Every request carries `task_context["canonical_context"]`, a whitelist projection of legitimate agent state: identity, task, goals, observations, held DIK, known gaps,
 communications/artifacts, `team_plan_context`, recent outcomes/blockers and the legal action candidates. Hidden world truth (e.g. construction correctness), other agents' private DIK,
 the Environment/SimulationState, logs/filesystem and the live team-knowledge store are never copied; `assert_canonical_context_clean` rejects forbidden keys at any depth.

@@ -58,3 +58,13 @@ This review inspected the repository tree and sampled code paths/imports but did
 - Avoids silently changing source protocol content or user-approved task semantics.
 
 **Not claimed:** all dead code has been proven absent; all historic documents are current; all regression tests pass; the post-hardening model is empirically validated. These remain explicit handoff conditions.
+
+## Additional findings from frozen-main audit PR #243
+
+The parallel audit explicitly identified `tests/manual_replay_planner_request.py` as a non-pytest manual script using retired `OllamaLocalBrainProvider` HTTP behavior; preserve it as legacy until replay semantics are migrated. Its inspection also identified legacy provider, asynchronous planning, bootstrap/fallback and plan-stub paths guarded by `tests/conftest.py` / marked test vehicles: removal requires replacement tests, not import absence alone.
+
+Potentially orphaned `ConstructionManager.find_or_create_connector_project`, `find_support_provider_project`, and `add_connector` must be traced at the **symbol** level, including within the class, reflection and tests. Deprecation of `colony_support_capacity_proxy` also requires downstream schema migration; structural support is the authoritative outcome family, and an older proxy is not human survival.
+
+`modules/parameter_layers.py` and `modules/aggregate_measures.py` have explicit test/CLI roles reported by the audit; retain unless tests and external tools are migrated. `config/experimental/*.csv` is the preferred canonical config set, but legacy `config/*.csv` copies are used by compatibility/test consumers. An identical hash is not enough to delete either copy.
+
+The older audit also identified a harmless source-comment discrepancy: `modules/ollama_client.py` lists three endpoints in its header while `ALLOWED_PATHS` includes the read-only `/api/ps` endpoint. Fixing documentation/source comments can be performed without changing networking behavior. See [historical documentation audit](DOCUMENTATION_AUDIT.md) for specific test dependencies and local `git grep`/pytest collection commands.

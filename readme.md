@@ -276,6 +276,12 @@ Analysis support exists through in-repo loaders/widgets/plots and aggregation ut
 
 ---
 
+### Orientation and reproducibility
+
+For development takeover, read [the handoff guide](Documentation/HANDOFF.md), [copyable orientation prompt](Documentation/DEVELOPER_ORIENTATION_PROMPT.md), [experimental protocol](Documentation/EXPERIMENTAL_PROTOCOL.md) and [non-destructive cleanup audit](Documentation/CLEANUP_AUDIT.md).
+
+**Preserve experiment records:** `python scripts/run_experiment.py --seed 2 --duration 150 --profile-mode compact_panel --teamwork 0.5 --taskwork 0.5 --project-root Outputs/handoff_smoke`. Without `--project-root`, this single-run entry point uses a temporary directory which is removed when the run ends; `--out` alone retains only the summary. The output directory `Outputs/` is Git-ignored. Local Ollama is an independently assigned controller using `controller_context/2`, never a silent RuleBrain fallback.
+
 ## Current Status — version-specific
 
 This repository has **two distinct scientific versions**: frozen `main = aba5f04`, the October 25 engineering baseline, and `research/mitm-construct-hardening = 3ac77d5` (remote branch at documentation review), which implements request/reply ledgers, independent knowledge externalization, evidence-grounded teammate beliefs, and knowledge-dependent construction specifications. **Do not compare outcome levels across versions as if rules, durations and correctness semantics were unchanged.**

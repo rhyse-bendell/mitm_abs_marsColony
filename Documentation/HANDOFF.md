@@ -8,6 +8,8 @@ The Mars Colony Agent-Based Simulation is a testbed for Macrocognition in Teams 
 
 **Version boundary:** `main` contains the Oct 25 functional core. The research branch changes model semantics: persistent request/reply ledgers; evidence-grounded teammate beliefs; independent knowledge externalization; specification choices; realized construction features and artifact-derived structural correctness; separation of structural validity, functional support, and validation; a single efficiency duration multiplier. Results from the two versions must not be pooled or compared as if they share a measurement instrument. The historical `Documentation/checkpoints/2026-10-25_core_simulator_FINAL_READY.md` refers to the **original** core.
 
+The [developer orientation prompt](DEVELOPER_ORIENTATION_PROMPT.md) and [experimental/test protocol](EXPERIMENTAL_PROTOCOL.md) from a parallel audit are incorporated as handoff companions. Their October 25 examples remain useful, but the frozen checkpoint is **not** authoritative over the later hardening branch.
+
 ## Running the existing software
 
 From the repository root with Python and dependencies available:
@@ -54,6 +56,10 @@ See [architecture map](ARCHITECTURE_MAP.md), [hardening contracts](research/MITM
 8. Run read-only dependency/entrypoint and documentation-link inventories before deleting modules or documents; evaluate dynamic imports, tests, archived tools and historical reproducibility requirements.
 9. Keep an explicit model changelog and prevent mixing pre/post-hardening datasets. Record any unresolved source hierarchy questions for scientific adjudication.
 10. PR for review; **do not merge automatically**. For a development handoff, provide clone URL, branch/SHA, runnable commands, environment, source/contract index, known failures, external output locations, open decisions, and next research gates.
+
+**Human experiment vs implemented Phase 2:** the final Experimenter Script (Phase 2 video, item around paragraph 165) states **30 additional civilians and 20 VIPs**; current `phase_definitions.csv` is **40 civilians and 20 VIPs** for Phase 2. This changes experimental demand and should be adjudicated by the research lead in a **separate task-version change**. Other outstanding source assumptions: one-versus-two-brick housing headroom in older materials (the final Architect packet specifies one); connector spacing/site geometry; 100+100 pile brick defaults vs source-proven quantities; how civilian/VIP allocation and score are defined. Do not silently "fix" these.
+
+**Headless raw data:** the one-condition `run_experiment.py` uses an auto-deleted temporary project directory without `--project-root`; `--out` alone persists only the returned summary. Include `--project-root Outputs/<new_run_name>` for reproducible run data and include exact runtime SHA and resolved manifest.
 
 ## Known research blockers / open decisions
 

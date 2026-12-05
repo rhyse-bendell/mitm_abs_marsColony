@@ -43,6 +43,8 @@ Event logs + controller traces + MetricsCollector + headless/GUI analysis
 
 `dik_push_propensity`, `dik_request_propensity`, `externalization_propensity`, `memory_reliability`, `coordination_propensity`, `backup_propensity`, `task_execution_efficiency`. The `compact_panel` freezes residual mechanisms at documented reference values. `memory_reliability` defaults to `1.0`. A neutral `task_execution_efficiency = 0.5` yields a duration multiplier of `1.0` **on the research branch only**.
 
+The verified shared controller context is `controller_context/2` in `modules/controller_context.py`, with separately advertised `executable_actions` and `blocked_actions`; the latter are visible for reasoning but cannot be selected. The Ollama client currently permits read-only `GET /api/ps` in addition to version/tags and chat; its older header only lists the first three paths. See [experimental protocol](EXPERIMENTAL_PROTOCOL.md).
+
 ## Current action/knowledge contracts
 
 For exact action argument semantics consult [action_system.md](action_system.md) and [research/MITM_contracts.md](research/MITM_contracts.md). The research branch includes:

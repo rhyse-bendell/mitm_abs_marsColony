@@ -1,6 +1,6 @@
 # Mars Colony ABS documentation index and authority
 
-**Start here for handoff:** [Development handoff](HANDOFF.md) → [Architecture and contracts](ARCHITECTURE_MAP.md) → [Research readiness](research/VALIDATION_STATUS.md) → [Cleanup audit](CLEANUP_AUDIT.md).
+**Start here for handoff:** [Development handoff](HANDOFF.md) → [Developer orientation prompt](DEVELOPER_ORIENTATION_PROMPT.md) → [Experimental protocol](EXPERIMENTAL_PROTOCOL.md) → [Architecture and contracts](ARCHITECTURE_MAP.md) → [Research readiness](research/VALIDATION_STATUS.md) → [Cleanup audit](CLEANUP_AUDIT.md).
 
 ## Where this documentation applies
 
@@ -30,3 +30,7 @@ The repository contains historical checkpoints and source packets. A document's 
 ### Documentation update rule
 
 When a behavioral change is made, update the relevant contract, `readme.md`, the handoff/model-version note, and the relevant tests **in the same PR**. Record exact configuration, seed, model, output root, and commit for each research batch. Avoid describing observational probes as construct or human-subject validation.
+
+## Complementary frozen-baseline audit
+
+[October 25 documentation and cleanup audit](DOCUMENTATION_AUDIT.md) records the other thread's code-and-doc review of `main` and preserves its specific suspected legacy functions, test dependencies, and local verification commands. It is **historical**, whereas this index and the active handoff describe the research branch. Archives are labeled at [archive/readme.md](../archive/readme.md) and [scripts/wip_diagnostics/readme.md](../scripts/wip_diagnostics/readme.md).
