@@ -188,7 +188,7 @@ class TestRuntimeWitnessAudit(unittest.TestCase):
             sim = SimulationState(phases=[], project_root=tmpdir, flash_mode=True)
             audit = sim.runtime_witness_audit
             mission_target = audit.targets["goal:G_MISSION_SURVIVAL"]
-            phase1_target = audit.targets["goal:G_PHASE1_SUPPORT_50_CIV"]
+            phase1_target = audit.targets["goal:G_PHASE1_SUPPORT"]
             sim.logger.log_event(
                 sim.time,
                 "inspect_completion_failed",
@@ -202,7 +202,7 @@ class TestRuntimeWitnessAudit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             sim = SimulationState(phases=[], project_root=tmpdir, flash_mode=True)
             audit = sim.runtime_witness_audit
-            shared_target = audit.targets["goal:G_PHASE1_SUPPORT_50_CIV"]
+            shared_target = audit.targets["goal:G_PHASE1_SUPPORT"]
             unrelated_target = audit.targets["goal:G_PLANNING_REDUCE_UNCERTAINTY"]
             sim.logger.log_event(
                 sim.time,

@@ -12,8 +12,8 @@ class EpistemicDerivationAttemptTests(unittest.TestCase):
         team_packet = env.knowledge_packets["Team_Info"]
         needed = {
             "D_SHARED_PLANNING_REVIEW_ORDER",
-            "D_SHARED_PHASE1_TARGET_50_CIV",
-            "D_SHARED_PHASE2_TARGET_40_CIV_20_VIP",
+            "D_SHARED_PHASE1_TARGET",
+            "D_SHARED_PHASE2_TARGET",
         }
         for item in team_packet["data"]:
             if item.id in needed:

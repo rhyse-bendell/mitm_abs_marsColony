@@ -107,6 +107,7 @@ def main(argv=None) -> int:
     parser.add_argument("--taskwork", type=float, default=None, help="Taskwork Potential (0..1)")
     parser.add_argument("--set", action="append", default=[], metavar="CONSTITUENT=VALUE", help="explicit constituent override (repeatable)")
     parser.add_argument("--condition-json", default=None, help="JSON file with experimental_settings (CLI flags are applied on top)")
+    parser.add_argument("--task-condition", default=None, help="JSON file (or inline JSON) of task-condition overrides: phases / capacity / resources (see config/tasks/mars_colony/task_condition.json)")
     parser.add_argument("--profile-mode", default=None, help="broad_legacy (default) or compact_panel: how residual mechanisms are set")
     parser.add_argument("--backend", default="rule_brain")
     parser.add_argument("--controller", action="append", default=[], metavar="ROLE=TYPE", help="per-agent controller, e.g. --controller Botanist=procedural_baseline (repeatable)")
@@ -123,6 +124,9 @@ def main(argv=None) -> int:
     settings["constituent_overrides"].update(parse_overrides(args.set))
     if args.profile_mode:
         settings["profile_mode"] = args.profile_mode
+    if args.task_condition:
+        raw = args.task_condition.strip()
+        settings["task_condition"] = json.loads(raw if raw.startswith("{") else Path(raw).read_text(encoding="utf-8"))
     from modules.controller_spec import parse_cli_assignments
 
     controllers = {**dict(settings.get("controller_assignments") or {}), **parse_cli_assignments(args.controller)}

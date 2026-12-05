@@ -625,10 +625,12 @@ class MetricsCollector:
         from modules.support_accounting import evaluate_structural_support, load_support_model
 
         task_id = getattr(getattr(self.simulation, "task_model", None), "task_id", "mars_colony")
-        try:
-            model = load_support_model(task_id)
-        except FileNotFoundError:
-            return {"available": False, "reason": f"task package '{task_id}' has no support_model.json"}
+        model = getattr(self.simulation, "support_model", None)  # condition-adjusted (modules/task_condition.py)
+        if model is None:
+            try:
+                model = load_support_model(task_id)
+            except FileNotFoundError:
+                return {"available": False, "reason": f"task package '{task_id}' has no support_model.json"}
         return evaluate_structural_support(self.simulation.environment.construction, model)
 
     def _colony_support_capacity_proxy(self, structure_summary):
