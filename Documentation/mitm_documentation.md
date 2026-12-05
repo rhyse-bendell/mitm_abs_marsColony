@@ -1,3 +1,5 @@
+> **Historical technical narrative.** This document preserves earlier design/model descriptions and is not a reliable single source of current executable behavior. For the remote scientific-hardening branch, use [documentation index](README.md), [handoff](HANDOFF.md), [architecture map](ARCHITECTURE_MAP.md), and [MITM contracts](research/MITM_contracts.md). The frozen main and research branch have different model semantics.
+
 # Modeling Macrocognition in Teams Through an Agent-Based Mars Colony Testbed: Theory, Architecture, Measurement, and Experimental Use
 
 ## Front Matter

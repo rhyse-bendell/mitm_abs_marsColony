@@ -34,9 +34,9 @@ Mars Architect/Engineer/Botanist behavior remains represented via templates/defa
 ## Per-agent controllers (`modules/controller_spec.py`)
 Controller assignment is **per agent**, never per team/session. Each role resolves independently to a `ControllerSpec`:
 `{"controller_type": "procedural_baseline" | "local_ollama", "settings": {...}}`. The experimental profile (gestalts, seven constituents) is configured
-separately and is not part of controller identity. Only `procedural_baseline` is enabled; `local_ollama` is a declared placeholder whose reserved settings are
+separately and is not part of controller identity. Both `procedural_baseline` and `local_ollama` are implemented per-agent Pilot controllers on the inspected branches; the Ollama controller requires a preflighted local service/model. Its configurable settings include
 `model, temperature, controller_generation_seed, max_context_tokens, max_output_tokens, timeout_s, prompt_version, inference_parameters` (a procedural spec carries none).
-A declared-but-unimplemented controller can be described, serialised and recorded in a manifest but raises `ControllerNotEnabledError` if a simulation tries to instantiate it.
+Unsupported future controller types must not be treated as implemented merely because they can be serialized. The human-participant testbed is separate, unmerged work.
 
 Resolution path (the Environment and Middleware contain no team-level controller conditionals): `SimulationState(controller_assignments=...)` (or `experimental_settings["controller_assignments"]`,
 or an agent config's `controller`) -> per-agent `ControllerSpec` -> that agent's `brain_config` backend -> its own provider + `PilotAdapter` runtime -> the canonical Pilot contract.
@@ -44,7 +44,7 @@ Headless: `--controller Botanist=procedural_baseline` (repeatable) or `controlle
 (`condition_identity`), of `session_manifest.json -> controller_assignments` (per agent: agent_id, role, controller + implementation/version, experimental profile + resolved seven, seeds) and of every
 `pilot_selection_via_adapter` event (`controller_type`, `controller_agent_id`).
 Seeds: the world seed (`SimulationState.seed`) is separate from the reserved per-agent `controller_generation_seed`; resolving controller settings never touches the world RNG.
-GUI: each agent card has its own Controller selector (Procedural Baseline only for now) plus a reserved per-agent frame for that controller's settings; convenience buttons reset/apply to all.
+GUI: per-agent Controller selectors and local-model settings are implemented; controller choice must be recorded in the manifest and used for only that agent.
 
 ## Local Ollama controller (`controller_type = local_ollama`; local inference only)
 Modules: `ollama_client.py` (loopback-only transport), `ollama_prompt.py` (canonical prompt + deterministic budget), `ollama_pilot.py` (PilotAdapter + preflight), `controller_spec.py` (settings).
@@ -96,3 +96,8 @@ not a command: a Pilot may follow, defer or deviate, and deviation is logged. Sh
 
 ## Ollama provider integration
 `OllamaLocalBrainProvider` is a pluggable provider in `modules/brain_provider.py` using local HTTP endpoint configuration and fallback-safe behavior. Provider errors, malformed output, or invalid plans safely degrade to deterministic legal fallback.
+## Current research-branch contract additions
+
+On `research/mitm-construct-hardening`, a received request is kept in `modules/request_ledger.py` and presented as an actionable response opportunity. A distinct `externalize_knowledge` action can share held DIK/recognized uncertainty without creating a plan. Explicit `design_slot` and `design_option` for specified build steps remain substantive Pilot choices; the Environment realizes slips and owns correctness. See [MITM contracts](research/MITM_contracts.md).
+
+**Historic provider API note:** `AgentBrainRequest`/`AgentBrainResponse` and `OllamaLocalBrainProvider` descriptions above record compatibility/older integration surfaces; new work should follow the per-agent `ControllerSpec`/`PilotAdapter` execution route. The final `Ollama provider integration` paragraph above is descriptive of legacy provider plumbing, not a license for a procedural fallback to replace a failed Ollama controller.
