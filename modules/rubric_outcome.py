@@ -8,7 +8,9 @@ Rubric columns (Experimenter Log -> simulator definition):
 * Water Generators Built+Connected: validated generators with at least one water link to a validated structure.
 * Civilian Housing Built+Covered: 2x2 living-space blocks (floor units) in validated houses whose floor is not VIP pink.
 * VIP Housing Built+Covered: floor units in validated houses with a VIP (pink) floor.
-* Greenhouse Dirt Built+Covered+Connected: soil units in validated (glass-covered) greenhouses with a working water input.
+* Greenhouse Dirt: dirt placed correctly (green plate on brown dirt), in soil units, whether or not the greenhouse is finished,
+  covered or watered. Rhyse: the dirt count is its own foundational component; covering and water are separate counts
+  (``greenhouse_dirt_tiers``) so progress on each interdependent part shows on its own.
 
 "It has to be right": only validated structures count. Errors are reported separately (``construction_errors``), never credited.
 
@@ -105,6 +107,8 @@ def evaluate_rubric(construction, support_model: Dict[str, Any], needs: Optional
     generators_connected = sum(1 for g in generator_rows if g.get("connection_count", 0) > 0)
 
     greenhouse_rows = {r["greenhouse"]: r for r in report.get("food", {}).get("greenhouses", []) or []}
+    dirt_placed = sum(_units(projects[gh], "soil_units", soil_default) for gh in _dirt_placed_ids(construction, projects, support_model))
+    dirt_covered = sum(_units(projects[gh], "soil_units", soil_default) for gh in greenhouse_ids)
     dirt_min = dirt_max = 0
     for gh in greenhouse_ids:
         state = (greenhouse_rows.get(gh) or {}).get("water")
@@ -136,12 +140,13 @@ def evaluate_rubric(construction, support_model: Dict[str, Any], needs: Optional
         "water_generators_built_connected": generators_connected,
         "civilian_living_space_blocks": civ_blocks,
         "vip_living_space_blocks": vip_blocks,
-        "greenhouse_dirt_blocks": _range(dirt_min, dirt_max),
+        "greenhouse_dirt_blocks": dirt_placed,
     }
     result = {
         "schema": "experimenter_rubric/1",
         "counts": counts,
         "needs": dict(needs or {}),
+        "greenhouse_dirt_tiers": {"placed": dirt_placed, "in_covered_greenhouses": dirt_covered, "covered_and_watered": _range(dirt_min, dirt_max)},
         "resource_connections": {
             "water": {"built": water_built, "functional": _range(water_functional_min, water_functional_max)},
             "food": {"built": food_built, "functional": _range(food_fun_min, food_fun_max), "soil_units_delivered": _range(food_value_min, food_value_max)},
@@ -154,7 +159,7 @@ def evaluate_rubric(construction, support_model: Dict[str, Any], needs: Optional
             "water_generators": _ratio(generators_connected, needs.get("water_generators")),
             "civilian_living_space_blocks": _ratio(civ_blocks, needs.get("civilian_living_space_blocks")),
             "vip_living_space_blocks": _ratio(vip_blocks, needs.get("vip_living_space_blocks")),
-            "greenhouse_dirt_blocks": _range(_ratio(dirt_min, needs.get("greenhouse_dirt_blocks")), _ratio(dirt_max, needs.get("greenhouse_dirt_blocks"))),
+            "greenhouse_dirt_blocks": _ratio(dirt_placed, needs.get("greenhouse_dirt_blocks")),
         }
     return result
 
@@ -169,3 +174,21 @@ def _validated_ids(projects, support_model, kind) -> List[str]:
     types = {t for t in (support_model.get("structure_types", {}) or {}).get(kind, [])}
     return sorted(pid for pid, p in projects.items() if isinstance(p, dict) and str(p.get("type") or "").strip().lower() in types
                   and p.get("validated_complete") and p.get("correct", True) is not False)
+
+
+def _dirt_placed_ids(construction, projects, support_model) -> List[str]:
+    """Greenhouses whose soil step was built with the correct composition. Without a modelled soil slot, a correct validated greenhouse."""
+    types = set((support_model.get("structure_types", {}) or {}).get("greenhouse", []))
+    slots_for = getattr(construction, "project_slots", None)
+    placed = []
+    for pid, p in sorted(projects.items()):
+        if not isinstance(p, dict) or str(p.get("type") or "").strip().lower() not in types:
+            continue
+        soil_specs = [sp for _step, sp in (slots_for(p) if slots_for else []) if sp.component == "place_greenhouse_soil"]
+        if soil_specs:
+            record = (p.get("specification") or {}).get(soil_specs[0].slot_id)
+            if record is not None and soil_specs[0].is_compliant(record.get("realized")):
+                placed.append(pid)
+        elif p.get("validated_complete") and p.get("correct", True) is not False:
+            placed.append(pid)
+    return placed
