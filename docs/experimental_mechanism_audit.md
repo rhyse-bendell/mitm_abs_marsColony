@@ -1,5 +1,7 @@
 # Experimental Mechanism Audit (construct → mechanism → hook)
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](../Documentation/HANDOFF.md), [current experimental protocol](../Documentation/EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](../Documentation/checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 Scope: enabled mechanisms from `config/experimental/mechanism_to_hook.csv` (enabled=true), traced through resolver and runtime behavior entry points.
 
 ## Resolution path (shared by all rows)

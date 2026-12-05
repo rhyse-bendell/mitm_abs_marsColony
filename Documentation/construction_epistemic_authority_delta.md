@@ -1,5 +1,7 @@
 # Construction Epistemic Authority Delta
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](HANDOFF.md), [current experimental protocol](EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## Authority boundary changed
 
 Construction action translation in `Agent._translate_brain_decision_to_legacy_action(...)` now enforces runtime gating for construction actions (`start`, `continue`, `repair`, `validate`) instead of only logging advisory readiness failures.

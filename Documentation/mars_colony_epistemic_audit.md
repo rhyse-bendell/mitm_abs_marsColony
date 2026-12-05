@@ -1,5 +1,7 @@
 # Mars Colony Epistemic Pipeline Audit (Runtime + Task Package)
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](HANDOFF.md), [current experimental protocol](EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## 1) Executive summary
 
 The repository already has a substantial **task-package architecture** and **runtime hooks** for DIK processing, communication, externalization, and construction. Canonical task truth is centralized in `config/tasks/mars_colony/*` and loaded into typed structures by `TaskModelLoader`, with strong static validation and constructive-witness analysis in `TaskValidator`. 

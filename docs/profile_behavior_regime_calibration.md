@@ -1,5 +1,7 @@
 # Mars Colony Profile Regime Calibration Audit (Narrow Pass)
 
+> **Historical audit / implementation record.** Retained as research and engineering provenance. The runtime descriptions, recommendations, counts and paths below refer to the implementation studied at the time; they are not the current contract or an approved task queue. Consult [current developer handoff](../Documentation/HANDOFF.md), [current experimental protocol](../Documentation/EXPERIMENTAL_PROTOCOL.md) and [October 25 checkpoint](../Documentation/checkpoints/2026-10-25_core_simulator_FINAL_READY.md) before using any historical claim.
+
 ## Scope and constraints followed
 - Reused existing 2x2 profile matrix and existing harness (`scripts/profile_behavior_sanity_audit.py`).
 - Did **not** change core simulation architecture or cognitive mechanisms.
