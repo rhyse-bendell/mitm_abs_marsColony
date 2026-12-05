@@ -13565,11 +13565,13 @@ class Agent:
         if record is None or spec is None:
             return
         data_ids, info_ids, knowledge_ids = self._held_dik_ids()
-        informed = requirement_held(spec, set(data_ids) | set(info_ids) | set(knowledge_ids))
+        held = set(data_ids) | set(info_ids) | set(knowledge_ids)
+        informed = requirement_held(spec, held)
+        justified = spec.requirement_justified(held)
         base = {"project_id": project.get("id"), "structure_type": project.get("type"), "slot_id": slot_id, "intended": record["intended"], "realized": record["realized"],
                 "slipped": record["slipped"], "fidelity": record["fidelity"], "episode": record["episode"], "repair": bool(repair), "actor_held_requirement": bool(informed),
-                "intended_compliant": spec.is_compliant(record["intended"]), "realized_compliant": spec.is_compliant(record["realized"])}
-        self._emit_event(sim_state, "construction_design_choice_made", {k: base[k] for k in ("project_id", "structure_type", "slot_id", "intended", "actor_held_requirement", "intended_compliant", "repair", "episode")})
+                "actor_requirement_justified": bool(justified), "intended_compliant": spec.is_compliant(record["intended"]), "realized_compliant": spec.is_compliant(record["realized"])}
+        self._emit_event(sim_state, "construction_design_choice_made", {k: base[k] for k in ("project_id", "structure_type", "slot_id", "intended", "actor_held_requirement", "actor_requirement_justified", "intended_compliant", "repair", "episode")})
         self._emit_event(sim_state, "construction_specification_realized", base)
         if record["slipped"]:
             self._emit_event(sim_state, "construction_execution_slip", {k: base[k] for k in ("project_id", "slot_id", "intended", "realized", "fidelity", "episode", "repair", "realized_compliant")})
