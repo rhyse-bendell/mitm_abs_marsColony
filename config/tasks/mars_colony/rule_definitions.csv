@@ -10,5 +10,5 @@ R_CONNECTOR_REQUIRED_FOR_FLOW,Connectors required for resource flow,Food and wat
 R_DIRECT_CONNECTION_ONLY,Direct connection only,Resources cannot be passed through one structure to another.,team,all,K_DIRECT_CONNECTION_MATTERS,I_ENG_DISTRIBUTION_TOPOLOGY,True,Topology rule.
 R_LAYOUT_SPACING,Layout spacing,All structures must be placed at least 6 studs apart.,team,all,K_LAYOUT_MUST_RESPECT_SPACING,I_ARCH_HOUSING_GEOMETRY,True,Spatial rule.
 R_PHASE1_TARGET,Phase 1 colony target,The colony should support 50 civilians in phase 1.,team,phase1,K_PHASE1_SUPPORT_TARGET,I_SHARED_PHASE_OBJECTIVES,True,Phase 1 rule.
-R_PHASE2_TARGET,Phase 2 colony target,The colony should support 40 civilians and 20 VIPs in phase 2.,team,phase2,K_PHASE2_SUPPORT_TARGET,I_SHARED_PHASE_OBJECTIVES,True,Phase 2 rule.
+R_PHASE2_TARGET,Phase 2 colony target,The colony should support 30 more civilians and 20 VIPs in phase 2.,team,phase2,K_PHASE2_SUPPORT_TARGET,I_SHARED_PHASE_OBJECTIVES,True,Phase 2 rule.
 R_RESOURCES_REQUIRE_TRANSPORT_TIME,Resource movement cost,Resources require time/effort to move from piles to work sites.,team,all,K_SECOND_ZONE_CAN_EXPAND_OPTIONS,I_SHARED_RESOURCE_MOVEMENT_COST,True,Abstracted logistics rule.

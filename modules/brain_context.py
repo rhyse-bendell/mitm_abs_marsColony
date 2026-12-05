@@ -605,10 +605,12 @@ class BrainContextBuilder:
 
         task_id = getattr(getattr(sim_state, "task_model", None), "task_id", None) or "mars_colony"
         config = load_support_reasoning(task_id)
-        try:
-            model = load_support_model(task_id)
-        except FileNotFoundError:
-            model = None
+        model = getattr(sim_state, "support_model", None)  # condition-adjusted (modules/task_condition.py)
+        if model is None:
+            try:
+                model = load_support_model(task_id)
+            except FileNotFoundError:
+                model = None
         construction = environment.construction
         if not config or not model or not hasattr(construction, "list_connection_options"):
             return {"subgoals": [], "held_basis_only": True}

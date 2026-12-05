@@ -1,0 +1,38 @@
+{
+  "schema": "task_condition/1",
+  "description": "Task-demand factors that a run may manipulate. Defaults reproduce the human Mars Colony study (Experimenter Script v5.2, Experimenter Log rubric). A run overrides any of them through experimental_settings['task_condition']; the resolved condition is recorded in the session manifest. Agents learn arrivals and capacities only by reading the DIK elements below, whose text is rendered from the resolved condition.",
+  "defaults_from": {
+    "phases": "phase_definitions.csv (colonist_manifest_json = arrivals in that phase, duration_minutes)",
+    "capacity": "support_model.json",
+    "resources": "construction_parameters.json"
+  },
+  "dik_text_templates": {
+    "D_SHARED_PHASE1_TARGET": {
+      "label": "Phase 1 target = {phase1_civilians} civilians + {phase1_vips} VIPs",
+      "description": "First wave target is {phase1_civilians} civilians and {phase1_vips} VIPs."
+    },
+    "D_SHARED_PHASE2_TARGET": {
+      "label": "Phase 2 target = {phase2_civilians} civilians + {phase2_vips} VIPs",
+      "description": "Second wave adds {phase2_civilians} civilians and {phase2_vips} VIPs."
+    },
+    "K_PHASE1_SUPPORT_TARGET": {
+      "description": "Understanding that current colony must support {phase1_civilians} civilians and {phase1_vips} VIPs in phase 1."
+    },
+    "K_PHASE2_SUPPORT_TARGET": {
+      "description": "Understanding that colony must support {phase2_civilians} more civilians and {phase2_vips} VIPs in phase 2."
+    },
+    "D_ARCH_CAPACITY_PER_2X2": {
+      "description": "One 2x2 brick of floorspace supports {housing_civilians_per_unit} civilians or {housing_vips_per_unit} VIPs."
+    },
+    "D_BOT_SOIL_SUPPORT_CAPACITY": {
+      "label": "One soil unit supports {soil_civilians_per_unit} civilians or {soil_vips_per_unit} VIPs",
+      "description": "One unit of soil supports {soil_civilians_per_unit} civilians or {soil_vips_per_unit} VIPs."
+    },
+    "D_ENG_WATERGEN_MAX_2_STRUCTURES": {
+      "description": "Each Water Generator can support a maximum of {generator_max_structures} structures."
+    },
+    "D_ENG_WATERGEN_60_UNITS": {
+      "description": "Each Water Generator supplies a maximum of {generator_output} units of water."
+    }
+  }
+}
