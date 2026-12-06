@@ -63,8 +63,8 @@ def test_specification_comes_from_the_task_package_and_uses_the_final_architect_
     specs = load_construction_specs("config/tasks/mars_colony")
     assert set(specs) == {"house", "greenhouse", "water_generator", "food_connector", "water_connector"}
     headroom = specs["house"]["place_housing_wall_or_ceiling"]
-    assert headroom.compliant == frozenset({"1", "2"})  # final Architect packet: at least one brick (the earlier Task Design says two)
-    assert "0" in headroom.options and "D_ARCH_HEADROOM_1_BRICK" in headroom.requirement_elements
+    assert headroom.compliant == frozenset({"2"})  # Task Design: two bricks (Rhyse, v2 review; the final Architect packet says at least one)
+    assert "0" in headroom.options and "D_ARCH_HEADROOM" in headroom.requirement_elements
     for per_type in specs.values():
         for spec in per_type.values():
             assert spec.compliant < set(spec.options) or spec.compliant == set(spec.options) and False or spec.compliant.issubset(spec.options)
@@ -129,13 +129,13 @@ def test_holding_a_construction_rule_changes_the_procedural_pilots_selected_spec
 def test_an_uninformed_agent_can_build_a_valid_house_and_an_informed_one_can_choose_wrongly(sim):
     cm, pid = _staged_house(sim)
     agent = sim.agents[0]
-    right = ["single_solid_floor_walls_differ", "1", "one_brick_opening"]
+    right = ["single_solid_floor_walls_differ", "2", "roofed", "one_brick_opening"]
     for option in right:  # no slips: the realized features equal the intended ones
         _build(sim, agent, pid, {"design_slot": cm.pending_specification(pid)["slot_id"], "design_option": option}, rng_value=0.0)
     assert cm.structural_assessment(cm.projects[pid]) == {"violations": [], "unspecified": [], "valid": True} and cm.projects[pid]["correct"] is True
     cm2, pid2 = _staged_house(sim, "site_b_house_002")
     agent.mental_model["knowledge"].add_rule("K_HOUSE_VALIDITY_REQUIREMENTS", [])  # an INFORMED agent still selects a non-compliant option when it decides to
-    for option in ["single_solid_floor_walls_differ", "1", "no_opening"]:
+    for option in ["single_solid_floor_walls_differ", "2", "roofed", "no_opening"]:
         _build(sim, agent, pid2, {"design_slot": cm2.pending_specification(pid2)["slot_id"], "design_option": option}, rng_value=0.0)
     assert cm2.structural_assessment(cm2.projects[pid2])["violations"] == ["airlock_opening"] and cm2.projects[pid2]["correct"] is False
     assert _ev(sim, "construction_design_choice_made")[-1]["actor_held_requirement"] is True
@@ -176,7 +176,7 @@ def test_exposure_is_one_roll_per_build_action_not_one_per_slot(sim):
             return 0.0
 
     agent._rng = CountingRandom(1)
-    for option in ["single_solid_floor_walls_differ", "1", "one_brick_opening"]:
+    for option in ["single_solid_floor_walls_differ", "2", "roofed", "one_brick_opening"]:
         decision = BrainDecision(selected_action=A.CONTINUE_CONSTRUCTION, target_id=pid, confidence=0.9, action_args={"design_slot": cm.pending_specification(pid)["slot_id"], "design_option": option})
         agent.position = sim.environment.get_interaction_target_position(pid, from_position=agent.position)
         with patch.object(agent, "_build_readiness_blockers", return_value=[]), patch.object(agent, "_epistemic_sufficiency", return_value=READY):
@@ -184,7 +184,7 @@ def test_exposure_is_one_roll_per_build_action_not_one_per_slot(sim):
             before = len(draws)
             agent._apply_externalization_and_construction_effects(sim.environment, sim, 1.0)
         assert len(draws) - before == 1  # exactly the one fidelity draw the earlier model made per build action
-    assert len(cm.projects[pid]["specification_log"]) == 3
+    assert len(cm.projects[pid]["specification_log"]) == 4
 
 
 def test_a_blocked_attempt_consumes_no_exposure_and_realizes_nothing(sim):
@@ -305,8 +305,8 @@ def test_a_failure_that_could_not_be_localized_offers_the_unassessed_slots_for_r
     ignorant = cm.assess_validation(pid, {"D_ARCH_AIRLOCK_SIZE"} - {"D_ARCH_AIRLOCK_SIZE"})  # the validator holds no requirement element
     cm.record_validation_observation(pid, actor="V", sim_time=1.0, passed=False, assessment=ignorant)
     cm.update()
-    assert ignorant["observed_violations"] == [] and set(ignorant["cannot_assess"]) == {"floor_wall_colour", "headroom_bricks", "airlock_opening"}
+    assert ignorant["observed_violations"] == [] and set(ignorant["cannot_assess"]) == {"floor_wall_colour", "headroom_bricks", "roof", "airlock_opening"}
     offers = [a for a in sim.brain_context_builder.build(sim, agent).action_affordances if a["action_type"] == "repair_or_correct_construction" and a.get("target_id") == pid]
-    assert {a["design_slot"] for a in offers} == {"floor_wall_colour", "headroom_bricks", "airlock_opening"}  # no slot is singled out as the defective one
+    assert {a["design_slot"] for a in offers} == {"floor_wall_colour", "headroom_bricks", "roof", "airlock_opening"}  # no slot is singled out as the defective one
     cm.record_validation_observation(pid, actor="V", sim_time=2.0, passed=True, assessment={"observed_violations": [], "cannot_assess": []})
     assert not [a for a in sim.brain_context_builder.build(sim, agent).action_affordances if a["action_type"] == "repair_or_correct_construction" and a.get("target_id") == pid]

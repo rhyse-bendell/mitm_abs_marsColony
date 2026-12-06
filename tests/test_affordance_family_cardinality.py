@@ -79,5 +79,5 @@ def test_real_start_affordances_one_type_versus_five_types_have_equal_family_mas
     mass_five, n_five = start_family_mass()
     cm.startable_structure_types = lambda: all_types[:1]  # a task package with a single startable type
     mass_one, n_one = start_family_mass()
-    assert (n_one, n_five) == (1, 5)
+    assert (n_one, n_five) == (2, 6)  # house is first: its civilian and VIP (pink floor) variants are both offered (task package v2)
     assert mass_five == pytest.approx(mass_one, rel=0.02)  # the tiny idx-based floor term is the only difference

@@ -27,6 +27,6 @@ Do not substitute an unsupported capacity proxy for actual supported civilians/V
 
 ## Scientific source and branch-version caveat
 
-The runtime configuration above describes the **implemented** truth for the checked-out model version. It is not permission to override final experimenter/participant instructions silently. The final Architect packet specifies **at least one brick of headroom**; an older Task Design source says two. The research branch's `construction_specs.csv` chooses one as the implemented minimum and documents the discrepancy.
+The runtime configuration above describes the **implemented** truth for the checked-out model version. It is not permission to override final experimenter/participant instructions silently. The final Architect packet specifies **at least one brick of headroom**; an older Task Design source says two. Per Rhyse (task package v2 review), `construction_specs.csv` implements two bricks, and `D_ARCH_HEADROOM` states two.
 
 On `research/mitm-construct-hardening`, `construction_specs.csv` supplies 14 required-choice slots across structure and connector types. Each build action must carry an explicit offered design choice when a slot is pending; the task package stores options and compliant sets for **world adjudication**, not for direct Pilot observation. A validation failure must not create a structural defect. Historical `main = aba5f04` does not include these semantics.

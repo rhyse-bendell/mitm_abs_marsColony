@@ -14,10 +14,9 @@ Rubric columns (Experimenter Log -> simulator definition):
 
 "It has to be right": only validated structures count. Errors are reported separately (``construction_errors``), never credited.
 
-Floor units / soil units per structure come from the project (``floor_units`` / ``soil_units``, set when structure size is
-modelled) and otherwise from the support model's per-structure abstraction (1). VIP houses are those whose project carries
-``vip_floor: True``; until the typed-brick model records floor colour, no house is VIP and the VIP count is 0 (reported as
-``vip_floor_modelled: False``).
+Floor units / soil units per structure come from the project (``floor_units`` / ``soil_units``, the size a Pilot chose at START,
+default 1). VIP houses are those built with a pink floor (``vip_floor: True``). With a task package that has no typed inventory,
+no house carries ``vip_floor`` and the VIP count is 0 (reported as ``vip_floor_modelled: False``).
 
 Water ranges: when a generator is connected to more structures than it can serve, the sources do not say which ones are served
 (support_accounting), so dirt and functional-connection counts are reported as {min, max}.

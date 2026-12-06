@@ -5761,7 +5761,12 @@ class Agent:
         hard = self._partition_action_blockers(blockers)["hard_blockers"]
         if hard:
             return None, sorted(set(blockers))
-        project_id, status = construction.start_new_project(decision.target_id, structure_type, author=self.name)
+        start_args = decision_action_args(decision)
+        size_arg = str(start_args.get("size_units") or "").strip()
+        project_id, status = construction.start_new_project(
+            decision.target_id, structure_type, author=self.name,
+            size_units=int(size_arg) if size_arg.isdigit() else None, vip_floor=str(start_args.get("vip_floor") or "").strip().lower() == "true",
+        )
         if status != "created":
             return None, [str(status)]
         setattr(decision, "_committed_project_id", project_id)
@@ -5931,6 +5936,10 @@ class Agent:
         status = str(project.get("status", "") or "")
         if status in {"ready_for_validation", "complete"}:
             return False
+        pending = (project.get("material_need") or {}).get("need") or {}
+        staged_typed = project.get("staged_materials") or {}
+        if any(int(q) > int(staged_typed.get(m, 0) or 0) for m, q in pending.items()):
+            return True  # waiting on a typed material (task package v2)
         required = int(project.get("required_resources", {}).get("bricks", 0) or 0)
         delivered = int(project.get("delivered_resources", {}).get("bricks", 0) or 0)
         if bool(project.get("resource_complete", False)):
@@ -11997,14 +12006,19 @@ class Agent:
         def _build_target(project_id):
             return environment.get_interaction_target_position(project_id, from_position=self.position)
 
-        def _pickup_candidates():
+        def _pickup_candidates(material="bricks"):
             construction = getattr(environment, "construction", None)
             if construction is None:
                 return []
+            if material != "bricks" and hasattr(construction, "material_piles"):
+                holding = set(construction.material_piles(material))
+                return [(pid, tuple(construction.resource_nodes[pid].position)) for pid in sorted(holding)]
             nodes = []
             for pile in construction.resource_nodes.values():
                 if int(getattr(pile, "quantity", 0) or 0) <= 0:
                     continue
+                if hasattr(construction, "pile_accessible") and not construction.pile_accessible(pile.pile_id):
+                    continue  # Bin B is reachable only once the bridge is built
                 nodes.append((pile.pile_id, tuple(pile.position)))
             return nodes
 
@@ -12759,6 +12773,10 @@ class Agent:
                                 _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "specification_required" if not slot_id else errors[0], "project_status": project.get("status")})
                                 continue
                             spec = next(sp for _st, sp in construction.project_slots(project) if sp.slot_id == slot_id)
+                            if hasattr(construction, "missing_materials_for_option") and construction.missing_materials_for_option(project_id, slot_id, str(new_option)):
+                                # the rework's materials must be carried first (typed bricks); no exposure is consumed and nothing changes
+                                _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "materials_needed", "slot_id": slot_id, "project_status": project.get("status")})
+                                continue
                             slipped = self._rng.random() > fidelity
                             realized = str(new_option) if not slipped else self._rng.choice(sorted(o for o in spec.options if o != str(new_option)))
                             if construction.repair_specification(project_id, slot_id=slot_id, intended=str(new_option), realized=realized, slipped=slipped, fidelity=fidelity, actor=self.name, sim_time=now_t, episode=episode):
@@ -12889,7 +12907,11 @@ class Agent:
                     held_qty = int(held.get("quantity", 0) or 0)
                     source_id = self.transport_state.get("pickup_source_id")
                     if held_qty > 0 and source_id:
-                        environment.construction.return_to_pile(source_id, held_qty)
+                        held_material = str(held.get("resource_type") or "bricks")
+                        if held_material == "bricks" or not hasattr(environment.construction, "return_material_to_pile"):
+                            environment.construction.return_to_pile(source_id, held_qty)
+                        else:
+                            environment.construction.return_material_to_pile(source_id, held_material, held_qty)
 
                 def _reset_transport_episode():
                     _release_carried_bricks()
@@ -13087,7 +13109,17 @@ class Agent:
                 required_before = int(project.get("required_resources", {}).get("bricks", 0) or 0)
                 delivered_before = int(project.get("delivered_resources", {}).get("bricks", 0) or 0)
                 status_before = project.get("status", "in_progress")
-                if delivered_before >= required_before and required_before > 0:
+                # Typed material (task package v2): carried only while the project waits on it for the option a Pilot named.
+                material = str((action.get("action_args") or {}).get("material") or "bricks")
+                if material != "bricks":
+                    outstanding_fn = getattr(environment.construction, "outstanding_materials", None)
+                    material_satisfied = int(((outstanding_fn(project_id) if callable(outstanding_fn) else {}) or {}).get(material, 0) or 0) <= 0
+                    carrying_now = self.transport_state.get("carrying") or {}
+                    if material_satisfied and str(carrying_now.get("resource_type")) != material:
+                        self._emit_event(sim_state, "construction_transport_blocked", {"agent": self.name, "project_id": project_id, "material": material, "failure_category": "resources_already_satisfied", "decision_action": action.get("decision_action")})
+                        _terminal_transport_abort(project_id=project_id, failure_category="resources_already_satisfied", status_before=status_before, required_before=required_before, delivered_before=delivered_before, publish_project_state=True)
+                        continue
+                if material == "bricks" and delivered_before >= required_before and required_before > 0:
                     self._emit_event(
                         sim_state,
                         "construction_transport_blocked",
@@ -13109,7 +13141,7 @@ class Agent:
                     continue
 
                 state = self.transport_state
-                if state.get("bound_project_id") != project_id:
+                if state.get("bound_project_id") != project_id or str(state.get("bound_material") or "bricks") != material:
                     _release_carried_bricks()
                     state.update(
                         {
@@ -13117,10 +13149,11 @@ class Agent:
                             "carrying": {"resource_type": None, "quantity": 0},
                             "pickup_source_id": None,
                             "bound_project_id": project_id,
+                            "bound_material": material,
                         }
                     )
                 pickup_id = state.get("pickup_source_id")
-                pickup_lookup = dict(_pickup_candidates())
+                pickup_lookup = dict(_pickup_candidates(material))
                 if state.get("stage") == "pickup":
                     if pickup_id not in pickup_lookup:
                         if not pickup_lookup:
@@ -13157,11 +13190,18 @@ class Agent:
                         _set_action_stage(action, "en_route", {"target_id": pickup_id, "target_kind": "pickup"})
                         continue
                     _set_action_stage(action, "arrived", {"target_id": pickup_id, "target_kind": "pickup"})
-                    if not environment.construction.take_from_pile(pickup_id, 1):
+                    # One trip carries a load: up to carry_capacity units (a cart load; a task-condition factor), never more than the
+                    # project still needs or the pile holds.
+                    load = environment.construction.trip_load(pickup_id, project_id, material) if hasattr(environment.construction, "trip_load") else 1
+                    if load <= 0:
+                        state["pickup_source_id"] = None
+                        continue
+                    taken = environment.construction.take_from_pile(pickup_id, load) if material == "bricks" else environment.construction.take_material_from_pile(pickup_id, material, load)
+                    if not taken:
                         # Another agent took the last brick first; the pile is empty, so nothing is carried.
                         state["pickup_source_id"] = None
                         continue
-                    state["carrying"] = {"resource_type": "bricks", "quantity": 1}
+                    state["carrying"] = {"resource_type": material, "quantity": load}
                     state["stage"] = "in_transit"
                     dropoff = _build_target(project_id)
                     if dropoff is not None:
@@ -13186,7 +13226,7 @@ class Agent:
                     continue
                 _set_action_stage(action, "mutation_execution_started", {"project_id": project_id, "target_kind": "dropoff"})
                 carrying = state.get("carrying") or {}
-                if str(carrying.get("resource_type")) != "bricks" or int(carrying.get("quantity", 0) or 0) <= 0:
+                if str(carrying.get("resource_type")) != material or int(carrying.get("quantity", 0) or 0) <= 0:
                     _log_mutation_blocked(
                         "construction_transport_blocked",
                         {
@@ -13200,7 +13240,12 @@ class Agent:
                     continue
 
                 environment.construction.assign_builder(project_id, self.name)
-                delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=1, from_carried=True)
+                if material == "bricks":
+                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
+                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=carried_qty, from_carried=True, source_pile_id=state.get("pickup_source_id"))
+                else:
+                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
+                    delivered_ok = environment.construction.deliver_material(project_id, material, quantity=carried_qty, source_pile_id=state.get("pickup_source_id"))
                 if delivered_ok:
                     self._note_taskwork(project_id, "transport", sim_state=sim_state)
                 if not delivered_ok:
