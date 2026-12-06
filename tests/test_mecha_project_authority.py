@@ -71,11 +71,15 @@ def test_pilot_selected_transport_delivers_only_to_the_chosen_project(sim, monke
     cm, a, b = _two_connectors(sim)
     pid, other = (a, b) if chosen == "first" else (b, a)
     picks = _stub_pilot(monkeypatch, sim, lambda i: _transport(pid))
+    events = []
+    sim.logger.register_event_listener(lambda e: events.append((e["event_type"], e["payload_data"])))
     for _ in range(400):
         sim.update(1.0)
         if cm.projects[pid]["resource_complete"]:
             break
-    assert _bricks(cm, pid) > 0
+    # carts are unloaded into the site's stock on behalf of the chosen project only
+    unloads = [p for n, p in events if n == "construction_cart_unloaded"]
+    assert unloads and {p.get("project_id") for p in unloads} == {pid}
     assert _bricks(cm, other) == 0  # a second unfinished project at the same site never receives them
     assert {t for _, t in picks} == {pid}
 

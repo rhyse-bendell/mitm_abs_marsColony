@@ -297,6 +297,53 @@ class ConstructionManager:
             stock.update({m: int(q) for m, q in (self.parameters.get(f"{pile_id}_materials") or {}).items()})
             self.site_material_inventory[pile.site_id] = stock
         self.initial_material_inventory = {site: dict(stock) for site, stock in self.site_material_inventory.items()}
+        # Cart model (task package v2): carts are unloaded into a build site's construction-zone stock; any project at that site builds
+        # from it, and bricks removed in a rework go back to it. 'bricks' = structural bulk.
+        self.site_stock = {site_id: {} for site_id in self.sites}
+
+    def site_stock_of(self, site_id, material="bricks"):
+        return int((self.site_stock.get(site_id) or {}).get(material, 0) or 0)
+
+    def unload_cart(self, site_id, load):
+        """A cart's load ({material: units}) is unloaded into the site's construction-zone stock."""
+        if site_id not in self.site_stock:
+            return False
+        stock = self.site_stock[site_id]
+        for material, qty in (load or {}).items():
+            if int(qty) > 0:
+                stock[material] = int(stock.get(material, 0) or 0) + int(qty)
+        self.update()
+        return True
+
+    def _draw_from_site(self, site_id, material, quantity):
+        """Take up to ``quantity`` units of ``material`` from the site's stock; returns how many were taken."""
+        stock = self.site_stock.get(site_id) or {}
+        taken = max(0, min(int(quantity), int(stock.get(material, 0) or 0)))
+        if taken:
+            stock[material] -= taken
+        return taken
+
+    def _draw_bricks_for_project(self, project):
+        """The builder takes the project's remaining structural bricks from its site's stock (bricks at the site are shared)."""
+        required = int(project["required_resources"].get("bricks", 0) or 0)
+        staged = int((project.get("staged_resources") or {}).get("bricks", 0) or 0)
+        taken = self._draw_from_site(project.get("site_id"), "bricks", required - staged)
+        if taken:
+            project.setdefault("staged_resources", {})["bricks"] = staged + taken
+            project["delivered_resources"]["bricks"] = min(required, int(project["delivered_resources"].get("bricks", 0) or 0) + taken)
+        return taken
+
+    def site_deficits(self, site_id):
+        """What unfinished projects at a site still need beyond what is staged and in the site's stock (observable; read-only)."""
+        need = {}
+        for project in self.projects.values():
+            if not isinstance(project, dict) or project.get("site_id") != site_id or str(project.get("status") or "") == "complete":
+                continue
+            required = int((project.get("required_resources") or {}).get("bricks", 0) or 0)
+            need["bricks"] = need.get("bricks", 0) + max(0, required - int((project.get("staged_resources") or {}).get("bricks", 0) or 0))
+            for material, qty in self._typed_shortfall(project).items():
+                need[material] = need.get(material, 0) + qty
+        return {m: q - self.site_stock_of(site_id, m) for m, q in need.items() if q - self.site_stock_of(site_id, m) > 0}
 
     def pile_accessible(self, pile_id):
         """A pile can be taken from only when its site is reachable: Bin B (pile_c, beyond the bridge) needs the bridge built."""
@@ -318,20 +365,39 @@ class ConstructionManager:
         return sum(int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) for pid, pile in self.resource_nodes.items()
                    if not accessible_only or self.pile_accessible(pid))
 
-    def trip_load(self, pile_id, project_id, material="bricks"):
-        """Units one trip picks up: min(carry_capacity, what the project still needs, what the pile holds). Read-only."""
-        carry = max(1, int(self.parameters.get("carry_capacity", 1) or 1))
+    def cart_capacity(self):
+        return max(1, int(self.parameters.get("carry_capacity", 1) or 1))
+
+    def pile_holds(self, pile_id, material):
         pile = self.resource_nodes.get(pile_id)
         if pile is None:
             return 0
-        project = self.projects.get(str(project_id or "")) or {}
         if material in (None, "bricks"):
-            held = int(self.site_resource_inventory.get(pile.site_id, 0) or 0)
-            need = int((project.get("required_resources") or {}).get("bricks", 0) or 0) - int((project.get("delivered_resources") or {}).get("bricks", 0) or 0)
-        else:
-            held = int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0)
-            need = int(self.outstanding_materials(project_id).get(material, 0) or 0)
-        return max(0, min(carry, held, need if project else carry))
+            return int(self.site_resource_inventory.get(pile.site_id, 0) or 0)
+        return int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0)
+
+    def cart_load(self, pile_id, project_id, requested=None):
+        """What one cart trip from ``pile_id`` picks up: the requested {material: units} (the Pilot's load), in the order given, capped by
+        the cart's capacity and what the pile holds. Without a request: the structural bricks the project still needs beyond what is
+        staged and already at its site. Read-only."""
+        capacity = self.cart_capacity()
+        project = self.projects.get(str(project_id or "")) or {}
+        if not requested:
+            required = int((project.get("required_resources") or {}).get("bricks", 0) or 0)
+            have = int((project.get("staged_resources") or {}).get("bricks", 0) or 0) + self.site_stock_of(project.get("site_id"), "bricks")
+            requested = {"bricks": max(0, required - have) if project else capacity}
+        load = {}
+        for material, qty in requested.items():
+            room = capacity - sum(load.values())
+            take = max(0, min(int(qty), room, self.pile_holds(pile_id, material)))
+            if take:
+                load[material] = take
+        return load
+
+    def trip_load(self, pile_id, project_id, material="bricks"):
+        """Single-material form of ``cart_load`` (units of ``material`` one trip picks up)."""
+        requested = None if material in (None, "bricks") else {material: int(self.outstanding_materials(project_id).get(material, 0) or 0)}
+        return int(self.cart_load(pile_id, project_id, requested).get(material or "bricks", 0))
 
     def take_material_from_pile(self, pile_id, material, quantity=1):
         if material in (None, "bricks"):
@@ -372,6 +438,10 @@ class ConstructionManager:
     def outstanding_materials(self, project_id):
         """{material: units still to carry} for the option the project is waiting on (empty when nothing is pending)."""
         project = self.projects.get(str(project_id or ""))
+        site = (project or {}).get("site_id")
+        return {m: q - self.site_stock_of(site, m) for m, q in self._typed_shortfall(project).items() if q - self.site_stock_of(site, m) > 0}
+
+    def _typed_shortfall(self, project):
         pending = (project or {}).get("material_need") or {}
         staged = (project or {}).get("staged_materials") or {}
         return {m: q - int(staged.get(m, 0) or 0) for m, q in (pending.get("need") or {}).items() if q - int(staged.get(m, 0) or 0) > 0}
@@ -401,7 +471,10 @@ class ConstructionManager:
             return {}
         need = self.step_material_need(project, spec.component, option)
         staged = project.get("staged_materials") or {}
-        missing = {m: q - int(staged.get(m, 0) or 0) for m, q in need.items() if int(staged.get(m, 0) or 0) < q}
+        returned = (project.get("slot_materials") or {}).get(slot_id) or {}  # a rework puts the removed bricks back first
+        site = project.get("site_id")
+        have = {m: int(staged.get(m, 0) or 0) + self.site_stock_of(site, m) + int(returned.get(m, 0) or 0) for m in need}
+        missing = {m: q - have[m] for m, q in need.items() if have[m] < q}
         if missing:
             project["material_need"] = {"component": spec.component, "slot_id": slot_id, "option": option, "need": dict(need)}
         return missing
@@ -412,6 +485,10 @@ class ConstructionManager:
         if not need:
             return {}
         staged = project.setdefault("staged_materials", {})
+        for material, qty in need.items():  # the builder takes what the site's construction zone holds
+            short = qty - int(staged.get(material, 0) or 0)
+            if short > 0:
+                staged[material] = int(staged.get(material, 0) or 0) + self._draw_from_site(project.get("site_id"), material, short)
         missing = {m: q - int(staged.get(m, 0) or 0) for m, q in need.items() if int(staged.get(m, 0) or 0) < q}
         if missing:
             project["material_need"] = {"component": component, "slot_id": slot_id, "option": option, "need": dict(need)}
@@ -421,8 +498,20 @@ class ConstructionManager:
         used = project.setdefault("materials_used", {})
         for material, qty in need.items():
             used[material] = int(used.get(material, 0) or 0) + qty
+        if slot_id:
+            project.setdefault("slot_materials", {})[slot_id] = dict(need)
         project["material_need"] = None
         return {}
+
+    def _return_slot_materials(self, project, slot_id):
+        """Rework removes the slot's previous bricks; they go back to the site's construction-zone stock."""
+        removed = (project.get("slot_materials") or {}).pop(slot_id, None) or {}
+        stock = self.site_stock.setdefault(project.get("site_id"), {})
+        used = project.setdefault("materials_used", {})
+        for material, qty in removed.items():
+            stock[material] = int(stock.get(material, 0) or 0) + int(qty)
+            used[material] = int(used.get(material, 0) or 0) - int(qty)
+        return removed
 
     def materials_summary(self):
         used = {}
@@ -434,7 +523,7 @@ class ConstructionManager:
             for material, qty in ((project or {}).get("staged_materials") or {}).items():
                 if int(qty):
                     staged[material] = staged.get(material, 0) + int(qty)
-        return {"typed_materials": self.typed_materials, "initial": self.initial_material_inventory, "remaining": {s: dict(v) for s, v in self.site_material_inventory.items()}, "used": used, "staged_unused": staged}
+        return {"typed_materials": self.typed_materials, "initial": self.initial_material_inventory, "remaining": {s: dict(v) for s, v in self.site_material_inventory.items()}, "used": used, "staged_unused": staged, "site_stock": {s: {m: q for m, q in v.items() if q} for s, v in self.site_stock.items()}}
 
     def create_project(self, site_id, structure_type=None, *, template=None, target_id=None, author="system", project_id_override=None, size_units=None, vip_floor=False):
         site = self.sites.get(site_id)
@@ -456,7 +545,7 @@ class ConstructionManager:
         expected_rules = self._normalize_rule_references(template.get("expected_rules", []))
         required = max(1, int(template.get("required", 1)))
         size_key = self.SIZED_TYPES.get(resolved_structure_type)
-        size = max(1, int(size_units or 1)) if size_key else 1
+        size = min(max(1, int(size_units or 1)), max(1, int(self.parameters.get("max_size_units", 12) or 12))) if size_key else 1
         if size_key and size > 1:
             # Provisional (task package v2 spec, section 4): each extra floor / soil unit adds perimeter and ceiling bricks.
             required += (size - 1) * max(0, int(self.parameters.get("size_cost_per_extra_unit", 5)))
@@ -976,8 +1065,12 @@ class ConstructionManager:
         if not isinstance(project, dict) or not project.get("started"):
             return None
         spec = next((sp for _step, sp in self.project_slots(project) if sp.slot_id == slot_id), None)
-        if spec is not None and self._claim_step_materials(project, spec.component, intended, slot_id=slot_id):
+        if spec is not None and self.missing_materials_for_option(project_id, slot_id, intended):
             return None  # rework needs the new option's materials first (project["material_need"] says which)
+        if spec is not None:
+            self._return_slot_materials(project, slot_id)
+            if self._claim_step_materials(project, spec.component, intended, slot_id=slot_id):
+                return None
         record = self.realize_specification(project_id, slot_id=slot_id, intended=intended, realized=realized, slipped=slipped, fidelity=fidelity, actor=actor, sim_time=sim_time, episode=episode, repair=True)
         feedback = project.get("observed_validation_feedback")
         if isinstance(feedback, dict):
@@ -1337,8 +1430,10 @@ class ConstructionManager:
             required = int(project["required_resources"].get("bricks", 0) or 0)
             delivered = int(project["delivered_resources"].get("bricks", 0) or 0)
             staged = int(project.get("staged_resources", {}).get("bricks", 0) or 0)
-            project["resource_complete"] = required > 0 and delivered >= required
-            project["build_ready"] = required > 0 and staged >= required
+            site_bricks = self.site_stock_of(project.get("site_id"), "bricks") if hasattr(self, "site_stock") else 0
+            # bricks already in the site's construction zone count: the builder takes them when building (shared by the site's projects)
+            project["resource_complete"] = required > 0 and delivered + site_bricks >= required
+            project["build_ready"] = required > 0 and staged + site_bricks >= required
             project["structurally_complete"] = self._project_physical_completeness(project)
             self.recompute_support_status(project.get("id"))
             self._recompute_project_progress(project)
@@ -1462,6 +1557,8 @@ class ConstructionManager:
         started, reason = self.start_project(resolved_id)
         if not started:
             return False, reason, None
+        if self._draw_bricks_for_project(project):
+            self.update()
         if not bool(project.get("build_ready", False)):
             return False, "materials_not_staged", None
         steps = list(project.get("build_steps") or [])

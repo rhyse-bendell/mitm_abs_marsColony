@@ -46,7 +46,7 @@ CAPACITY_KEYS = (
     "generator_max_structures",
 )
 PHASE_KEYS = ("civilians", "VIPs", "duration_minutes")
-RESOURCE_KEYS = ("pile_a_quantity", "pile_c_quantity", "carry_capacity")
+RESOURCE_KEYS = ("pile_a_quantity", "pile_c_quantity", "carry_capacity", "max_size_units")
 
 
 class TaskConditionError(ValueError):

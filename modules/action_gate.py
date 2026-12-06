@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from modules.action_schema import BrainDecision, ExecutableActionType, decision_action_args, validate_action_args
+from modules.action_schema import BrainDecision, ExecutableActionType, decision_action_args, parse_cart_load, validate_action_args
 
 
 @dataclass
@@ -148,7 +148,15 @@ class AgentActionGate:
         # Read-only legality: a transport needs a brick source to pick up from.
         nodes = getattr(getattr(getattr(sim_state, "environment", None), "construction", None), "resource_nodes", None)
         carrying = int((((getattr(agent, "transport_state", None) or {}).get("carrying")) or {}).get("quantity", 0) or 0)
-        material = str(decision_action_args(decision).get("material") or "").strip()
+        args = decision_action_args(decision)
+        load = parse_cart_load(args.get("load")) if args.get("load") else None
+        if load:
+            # a Pilot-chosen cart load: legal while some reachable pile holds any of it (bringing more than is needed is allowed)
+            construction = getattr(getattr(sim_state, "environment", None), "construction", None)
+            if carrying <= 0 and construction is not None and hasattr(construction, "material_piles") and not any(construction.material_piles(m) for m in load):
+                return ActionGateResult(False, decision, blockers=["no_pickup_resource_source"], target_id=decision.target_id, metadata={"load": dict(load)})
+            return self._pass(decision)
+        material = str(args.get("material") or "").strip()
         if material and material != "bricks":
             construction = getattr(getattr(sim_state, "environment", None), "construction", None)
             outstanding = construction.outstanding_materials(decision.target_id) if hasattr(construction, "outstanding_materials") else {}
