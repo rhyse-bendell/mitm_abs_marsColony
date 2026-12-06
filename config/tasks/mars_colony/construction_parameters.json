@@ -10,6 +10,7 @@
   "site_c_capacity": 16,
   "move_time_per_unit": 4,
   "carry_capacity": 4,
+  "max_size_units": 12,
   "site_definitions": {
     "site_a": {
       "label": "Site A",

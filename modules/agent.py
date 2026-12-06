@@ -37,6 +37,7 @@ from modules.action_schema import (
     InternalEventType,
     LEGACY_COMMUNICATION_TYPE_MAP,
     decision_action_args,
+    parse_cart_load,
     validate_brain_decision,
 )
 from modules.brain_contract import (
@@ -12907,11 +12908,12 @@ class Agent:
                     held_qty = int(held.get("quantity", 0) or 0)
                     source_id = self.transport_state.get("pickup_source_id")
                     if held_qty > 0 and source_id:
-                        held_material = str(held.get("resource_type") or "bricks")
-                        if held_material == "bricks" or not hasattr(environment.construction, "return_material_to_pile"):
-                            environment.construction.return_to_pile(source_id, held_qty)
-                        else:
-                            environment.construction.return_material_to_pile(source_id, held_material, held_qty)
+                        held_load = dict(held.get("load") or {str(held.get("resource_type") or "bricks"): held_qty})
+                        for held_material, qty in held_load.items():
+                            if held_material == "bricks" or not hasattr(environment.construction, "return_material_to_pile"):
+                                environment.construction.return_to_pile(source_id, qty)
+                            else:
+                                environment.construction.return_material_to_pile(source_id, held_material, qty)
 
                 def _reset_transport_episode():
                     _release_carried_bricks()
@@ -13109,9 +13111,12 @@ class Agent:
                 required_before = int(project.get("required_resources", {}).get("bricks", 0) or 0)
                 delivered_before = int(project.get("delivered_resources", {}).get("bricks", 0) or 0)
                 status_before = project.get("status", "in_progress")
-                # Typed material (task package v2): carried only while the project waits on it for the option a Pilot named.
-                material = str((action.get("action_args") or {}).get("material") or "bricks")
-                if material != "bricks":
+                # Cart model (task package v2): a trip fills a cart with a load and unloads it into the project's site stock. The load is the
+                # Pilot's `load` ("material:units,..."), or one `material` the project waits on, or (no args) the structural bricks it needs.
+                transport_args = dict(action.get("action_args") or {})
+                requested_load = parse_cart_load(transport_args.get("load")) if transport_args.get("load") else None
+                material = "cart" if requested_load else str(transport_args.get("material") or "bricks")
+                if material not in ("bricks", "cart"):
                     outstanding_fn = getattr(environment.construction, "outstanding_materials", None)
                     material_satisfied = int(((outstanding_fn(project_id) if callable(outstanding_fn) else {}) or {}).get(material, 0) or 0) <= 0
                     carrying_now = self.transport_state.get("carrying") or {}
@@ -13119,7 +13124,7 @@ class Agent:
                         self._emit_event(sim_state, "construction_transport_blocked", {"agent": self.name, "project_id": project_id, "material": material, "failure_category": "resources_already_satisfied", "decision_action": action.get("decision_action")})
                         _terminal_transport_abort(project_id=project_id, failure_category="resources_already_satisfied", status_before=status_before, required_before=required_before, delivered_before=delivered_before, publish_project_state=True)
                         continue
-                if material == "bricks" and delivered_before >= required_before and required_before > 0:
+                if material == "bricks" and required_before > 0 and (delivered_before >= required_before or bool(project.get("resource_complete"))):
                     self._emit_event(
                         sim_state,
                         "construction_transport_blocked",
@@ -13141,7 +13146,8 @@ class Agent:
                     continue
 
                 state = self.transport_state
-                if state.get("bound_project_id") != project_id or str(state.get("bound_material") or "bricks") != material:
+                bound_key = material if material != "cart" else f"cart:{transport_args.get('load')}"
+                if state.get("bound_project_id") != project_id or str(state.get("bound_material") or "bricks") != bound_key:
                     _release_carried_bricks()
                     state.update(
                         {
@@ -13149,11 +13155,16 @@ class Agent:
                             "carrying": {"resource_type": None, "quantity": 0},
                             "pickup_source_id": None,
                             "bound_project_id": project_id,
-                            "bound_material": material,
+                            "bound_material": bound_key,
                         }
                     )
                 pickup_id = state.get("pickup_source_id")
-                pickup_lookup = dict(_pickup_candidates(material))
+                if material == "cart":
+                    pickup_lookup = {}
+                    for wanted in requested_load:
+                        pickup_lookup.update(dict(_pickup_candidates(wanted)))
+                else:
+                    pickup_lookup = dict(_pickup_candidates(material))
                 if state.get("stage") == "pickup":
                     if pickup_id not in pickup_lookup:
                         if not pickup_lookup:
@@ -13192,16 +13203,24 @@ class Agent:
                     _set_action_stage(action, "arrived", {"target_id": pickup_id, "target_kind": "pickup"})
                     # One trip carries a load: up to carry_capacity units (a cart load; a task-condition factor), never more than the
                     # project still needs or the pile holds.
-                    load = environment.construction.trip_load(pickup_id, project_id, material) if hasattr(environment.construction, "trip_load") else 1
-                    if load <= 0:
+                    cm_ = environment.construction
+                    if material == "cart":
+                        requested = requested_load
+                    elif material == "bricks":
+                        requested = None
+                    else:
+                        requested = {material: int((cm_.outstanding_materials(project_id) or {}).get(material, 0) or 0)}
+                    load = cm_.cart_load(pickup_id, project_id, requested) if hasattr(cm_, "cart_load") else {"bricks": 1}
+                    taken_load = {}
+                    for load_material, qty in load.items():
+                        ok = cm_.take_from_pile(pickup_id, qty) if load_material == "bricks" else cm_.take_material_from_pile(pickup_id, load_material, qty)
+                        if ok:
+                            taken_load[load_material] = qty
+                    if not taken_load:
+                        # Another agent took the last brick first (or the pile holds nothing requested), so nothing is carried.
                         state["pickup_source_id"] = None
                         continue
-                    taken = environment.construction.take_from_pile(pickup_id, load) if material == "bricks" else environment.construction.take_material_from_pile(pickup_id, material, load)
-                    if not taken:
-                        # Another agent took the last brick first; the pile is empty, so nothing is carried.
-                        state["pickup_source_id"] = None
-                        continue
-                    state["carrying"] = {"resource_type": material, "quantity": load}
+                    state["carrying"] = {"resource_type": material, "quantity": sum(taken_load.values()), "load": taken_load}
                     state["stage"] = "in_transit"
                     dropoff = _build_target(project_id)
                     if dropoff is not None:
@@ -13240,12 +13259,12 @@ class Agent:
                     continue
 
                 environment.construction.assign_builder(project_id, self.name)
-                if material == "bricks":
-                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
-                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=carried_qty, from_carried=True, source_pile_id=state.get("pickup_source_id"))
+                carried_load = dict(carrying.get("load") or {material: max(1, int(carrying.get("quantity", 1) or 1))})
+                if hasattr(environment.construction, "unload_cart"):
+                    # the cart is unloaded into the construction zone of the project's site; any project there builds from it
+                    delivered_ok = environment.construction.unload_cart(project.get("site_id"), carried_load)
                 else:
-                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
-                    delivered_ok = environment.construction.deliver_material(project_id, material, quantity=carried_qty, source_pile_id=state.get("pickup_source_id"))
+                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=sum(carried_load.values()), from_carried=True)
                 if delivered_ok:
                     self._note_taskwork(project_id, "transport", sim_state=sim_state)
                 if not delivered_ok:
@@ -13263,6 +13282,7 @@ class Agent:
                 state["carrying"] = {"resource_type": None, "quantity": 0}
                 state["stage"] = "pickup"
                 state["pickup_source_id"] = None
+                self._emit_event(sim_state, "construction_cart_unloaded", {"agent": self.name, "project_id": project_id, "site_id": project.get("site_id"), "load": carried_load})
                 self._refresh_construction_provenance(environment, project_id, sim_state=sim_state, event="resource_delivered")
                 sim_state.team_knowledge_manager.upsert_construction_artifact(project, sim_state.time)
                 self._emit_event(sim_state, "construction_artifact_provenance_updated", {"project_id": project_id, "event": "resource_delivered"})
