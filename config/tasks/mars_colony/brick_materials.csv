@@ -1,0 +1,10 @@
+material,brick_class,piece,used_for
+vip_floor,pink,brick,VIP house floor (pink floor makes a house VIP housing)
+soil_dirt,brown,brick,greenhouse dirt (brown 2x2)
+soil_grass,light_green,plate,greenhouse grass (light green plate on the dirt)
+glass,clear,brick,greenhouse glass ceiling
+water_body,translucent_blue,brick,water generator stack
+foundation,grey,brick,water generator foundation
+food_line,dark_green,brick,food connectors
+water_line,dark_blue,brick,water connectors
+structural,*,*,walls / ceilings / caps / non-pink floors / bridge: any piece not matched above

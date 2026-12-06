@@ -50,8 +50,9 @@ class PilePickupAccountingTests(unittest.TestCase):
 
     def test_return_to_pile_restores_brick(self):
         cm = ConstructionManager()
+        cm.bridges["bridge_bc"].status = "complete"  # Bin B can be taken from only once the bridge is built
         before = cm.resource_nodes["pile_c"].quantity
-        cm.take_from_pile("pile_c", 1)
+        self.assertTrue(cm.take_from_pile("pile_c", 1))
         self.assertTrue(cm.return_to_pile("pile_c", 1))
         self.assertEqual(cm.resource_nodes["pile_c"].quantity, before)
         self.assertEqual(cm.site_resource_inventory["site_c"], before)

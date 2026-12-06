@@ -53,7 +53,8 @@ def _ctx(sim, agent):
 
 
 def _starts(ctx):
-    return {a["action_args"]["structure_type"]: a for a in ctx.action_affordances if a["action_type"] == A.START_CONSTRUCTION.value and a.get("start_mode") == "new_project"}
+    # the civilian start of each type (a house also has a pink-floor VIP variant, task package v2)
+    return {a["action_args"]["structure_type"]: a for a in ctx.action_affordances if a["action_type"] == A.START_CONSTRUCTION.value and a.get("start_mode") == "new_project" and not a.get("vip_floor")}
 
 
 def _served(aff):
@@ -222,6 +223,7 @@ def test_a_blocked_selection_closes_its_episode_and_returns_control_to_the_pilot
 
 def test_transport_keeps_its_exact_target_for_the_whole_episode_and_a_state_change_ends_it(sim, monkeypatch):
     cm = sim.environment.construction
+    cm.parameters["carry_capacity"] = 1  # one brick per trip, so the delivery spans the observed window (the cart-load default would finish it in one trip)
     a, _ = cm.create_project("site_b", "water_connector")
     b, _ = cm.create_project("site_b", "food_connector")
     events = _events(sim)

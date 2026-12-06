@@ -111,6 +111,7 @@ class BrainDecision:
                 self.target_id = None
 
 
+MAX_SIZE_UNITS = 12  # upper bound on a house's floor units / a greenhouse's soil units (task package v2; materials also bound it)
 CONNECT_STRUCTURES_ARG_KEYS: Tuple[str, str, str] = ("connector_project_id", "endpoint_a_id", "endpoint_b_id")
 _LEGACY_CONNECTION_SEPARATOR = "|"
 _ARG_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]*$")
@@ -120,7 +121,9 @@ _STRUCTURE_TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 #   start_construction: structure_type is optional at the schema level (a START without it continues an existing
 #   unfinished project at the target site); creating a NEW project requires it (enforced by the action gate).
 ACTION_ARG_SPECS: Dict[ExecutableActionType, Dict[str, Any]] = {
-    ExecutableActionType.START_CONSTRUCTION: {"required": (), "allowed": ("structure_type", "design_slot", "design_option")},
+    ExecutableActionType.START_CONSTRUCTION: {"required": (), "allowed": ("structure_type", "design_slot", "design_option", "size_units", "vip_floor")},
+    # material: a specific material (task package v2 typed bricks) the project is waiting on; absent = structural bricks.
+    ExecutableActionType.TRANSPORT_RESOURCES: {"required": (), "allowed": ("material",)},
     # design_slot/design_option: the specification choice the Pilot makes for the next build step (or, for a repair, the slot it reworks).
     # The option menu is the same for every agent and never marks an option as correct (see Documentation/research/MITM_contracts.md).
     ExecutableActionType.CONTINUE_CONSTRUCTION: {"required": (), "allowed": ("design_slot", "design_option")},
@@ -174,6 +177,12 @@ def validate_action_args(action: ExecutableActionType, args: Any, *, allowed_str
         elif key == "kind":
             if value not in EXTERNALIZATION_KINDS:
                 errors.append(f"unknown_externalization_kind:{value}")
+        elif key == "size_units":
+            if not value.isdigit() or not 1 <= int(value) <= MAX_SIZE_UNITS:
+                errors.append("malformed_size_units")
+        elif key == "vip_floor":
+            if value not in ("true", "false"):
+                errors.append("malformed_vip_floor")
         elif key == "structure_type":
             if not _STRUCTURE_TYPE_PATTERN.match(value):
                 errors.append("malformed_structure_type")

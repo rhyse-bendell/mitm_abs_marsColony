@@ -11,7 +11,7 @@ SRC_TEAM_SHARED,D_SHARED_RESOURCES_REQUIRE_TRANSPORT_TIME,data,inspect_source,Tr
 SRC_ARCHITECT_BRIEF,D_ARCH_SPACING_6_STUDS,data,inspect_source,True,Canonical source contains or directly conveys this element.
 SRC_ARCHITECT_BRIEF,D_ARCH_STRUCTURES_ARE_INDIVIDUAL,data,inspect_source,True,Canonical source contains or directly conveys this element.
 SRC_ARCHITECT_BRIEF,D_ARCH_CAPACITY_PER_2X2,data,inspect_source,True,Canonical source contains or directly conveys this element.
-SRC_ARCHITECT_BRIEF,D_ARCH_HEADROOM_1_BRICK,data,inspect_source,True,Canonical source contains or directly conveys this element.
+SRC_ARCHITECT_BRIEF,D_ARCH_HEADROOM,data,inspect_source,True,Canonical source contains or directly conveys this element.
 SRC_ARCHITECT_BRIEF,D_ARCH_AIRLOCK_SIZE,data,inspect_source,True,Canonical source contains or directly conveys this element.
 SRC_ARCHITECT_BRIEF,D_ARCH_HOUSE_ENCLOSED,data,inspect_source,True,Canonical source contains or directly conveys this element.
 SRC_ARCHITECT_BRIEF,D_ARCH_FLOOR_SINGLE_COLOR,data,inspect_source,True,Canonical source contains or directly conveys this element.

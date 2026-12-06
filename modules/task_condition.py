@@ -46,7 +46,7 @@ CAPACITY_KEYS = (
     "generator_max_structures",
 )
 PHASE_KEYS = ("civilians", "VIPs", "duration_minutes")
-RESOURCE_KEYS = ("pile_a_quantity", "pile_c_quantity")
+RESOURCE_KEYS = ("pile_a_quantity", "pile_c_quantity", "carry_capacity")
 
 
 class TaskConditionError(ValueError):
@@ -89,7 +89,52 @@ def _defaults(task_model, support_model: Dict[str, Any], construction_parameters
         "generator_max_structures": water.get("max_supported_structures_per_generator"),
     }
     resources = {k: construction_parameters.get(k) for k in RESOURCE_KEYS if k in construction_parameters}
-    return {"phases": phases, "capacity": capacity, "resources": resources}
+    return {"phases": phases, "capacity": capacity, "resources": resources, "materials": _material_defaults(task_model)}
+
+
+def _material_defaults(task_model) -> Dict[str, Any]:
+    """Typed-brick defaults from the task package (Resource Split Printout): stock per pile and units each option uses."""
+    from modules.brick_inventory import STRUCTURAL, load_option_materials, load_typed_piles
+
+    base = getattr(task_model, "base_path", None)
+    piles = load_typed_piles(base_path=base) if base else None
+    if not piles:
+        return {}
+    stock = {pid: {m: q for m, q in mats.items() if m != STRUCTURAL} for pid, mats in piles.items()}
+    option_units: Dict[str, Any] = {}
+    for (stype, slot, option), rows in sorted(load_option_materials(base_path=base).items()):
+        option_units.setdefault(stype, {}).setdefault(slot, {})[option] = {r["material"]: r["units"] for r in rows}
+    return {"stock": stock, "option_units": option_units}
+
+
+def _apply_material_overrides(resolved: Dict[str, Any], given: Dict[str, Any], overridden: list) -> None:
+    """materials.stock.<pile>.<material> = units (0 = none) and materials.option_units.<type>.<slot>.<option>.<material> = units."""
+    _check_keys("materials", given, ("stock", "option_units"))
+    defaults = resolved.get("materials") or {}
+    if not defaults:
+        raise TaskConditionError("task_condition.materials: this task package has no typed inventory")
+    known_materials = {m for mats in defaults["stock"].values() for m in mats} | {
+        m for slots in defaults["option_units"].values() for opts in slots.values() for mats in opts.values() for m in mats}
+    for pile_id, mats in (given.get("stock") or {}).items():
+        if pile_id not in defaults["stock"]:
+            raise TaskConditionError(f"task_condition.materials.stock: unknown pile {pile_id!r}; known: {sorted(defaults['stock'])}")
+        for material, units in (mats or {}).items():
+            if material not in known_materials:
+                raise TaskConditionError(f"task_condition.materials.stock.{pile_id}: unknown material {material!r}; known: {sorted(known_materials)}")
+            if int(units) < 0:
+                raise TaskConditionError(f"task_condition.materials.stock.{pile_id}.{material} must be >= 0")
+            defaults["stock"][pile_id][material] = int(units)
+            overridden.append(f"materials.stock.{pile_id}.{material}")
+    for stype, slots in (given.get("option_units") or {}).items():
+        for slot, options in (slots or {}).items():
+            for option, mats in (options or {}).items():
+                for material, units in (mats or {}).items():
+                    if material not in known_materials:
+                        raise TaskConditionError(f"task_condition.materials.option_units: unknown material {material!r}")
+                    if int(units) < 0:
+                        raise TaskConditionError(f"task_condition.materials.option_units.{stype}.{slot}.{option}.{material} must be >= 0")
+                    defaults["option_units"].setdefault(stype, {}).setdefault(slot, {}).setdefault(option, {})[material] = int(units)
+                    overridden.append(f"materials.option_units.{stype}.{slot}.{option}.{material}")
 
 
 def _check_keys(section: str, given: Dict[str, Any], allowed) -> None:
@@ -101,7 +146,7 @@ def _check_keys(section: str, given: Dict[str, Any], allowed) -> None:
 def resolve_task_condition(task_model, support_model: Dict[str, Any], construction_parameters: Dict[str, Any], overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Return the resolved condition (defaults + overrides) with its provenance and derived rubric needs."""
     overrides = dict(overrides or {})
-    _check_keys("", overrides, ("phases", "capacity", "resources"))
+    _check_keys("", overrides, ("phases", "capacity", "resources", "materials"))
     defaults = _defaults(task_model, support_model or {}, construction_parameters or {})
     resolved = copy.deepcopy(defaults)
     overridden = []
@@ -126,10 +171,12 @@ def resolve_task_condition(task_model, support_model: Dict[str, Any], constructi
                 raise TaskConditionError(f"task_condition.{section}.{key} must be >= 0")
             resolved[section][key] = number
             overridden.append(f"{section}.{key}")
+    if overrides.get("materials"):
+        _apply_material_overrides(resolved, overrides["materials"], overridden)
     resolved["schema"] = SCHEMA
     resolved["overridden"] = sorted(overridden)
     resolved["needs_by_phase"] = rubric_needs_by_phase(resolved, support_model or {})
-    resolved["sha1"] = hashlib.sha1(json.dumps({k: resolved[k] for k in ("phases", "capacity", "resources")}, sort_keys=True).encode()).hexdigest()[:12]
+    resolved["sha1"] = hashlib.sha1(json.dumps({k: resolved.get(k) for k in ("phases", "capacity", "resources", "materials")}, sort_keys=True).encode()).hexdigest()[:12]
     return resolved
 
 
