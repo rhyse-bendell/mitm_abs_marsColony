@@ -124,3 +124,26 @@ def test_carry_capacity_is_a_task_condition_factor():
 
     cond = resolve_task_condition(load_task_model("mars_colony"), load_support_model("mars_colony"), {"carry_capacity": 4}, {"resources": {"carry_capacity": 2}})
     assert cond["resources"]["carry_capacity"] == 2 and "resources.carry_capacity" in cond["overridden"]
+
+
+def test_bin_b_is_reachable_only_after_the_bridge(cm):
+    assert not cm.pile_accessible("pile_c") and "pile_c" not in cm.material_piles("soil_dirt")
+    assert not cm.take_material_from_pile("pile_c", "soil_dirt") and not cm.take_from_pile("pile_c")
+    cm.bridges["bridge_bc"].status = "complete"
+    assert cm.pile_accessible("pile_c") and cm.take_material_from_pile("pile_c", "soil_dirt")
+
+
+def test_material_stock_and_option_units_are_per_run_settings():
+    from modules.support_accounting import load_support_model
+    from modules.task_condition import TaskConditionError, resolve_task_condition
+
+    tm = load_task_model("mars_colony")
+    scarce = {"materials": {"stock": {"pile_a": {"food_line": 0}}, "option_units": {"food_connector": {"food_connector_colour": {"dark_green": {"food_line": 2}}}}}}
+    cond = resolve_task_condition(tm, load_support_model("mars_colony"), {}, scarce)
+    params = {"pile_a_materials": cond["materials"]["stock"]["pile_a"], "pile_c_materials": cond["materials"]["stock"]["pile_c"], "option_material_units": cond["materials"]["option_units"]}
+    manager = ConstructionManager(tm, parameters=params)
+    assert manager.site_material_inventory["site_a"]["food_line"] == 0
+    assert materials_for(manager.option_materials, "food_connector", "food_connector_colour", "dark_green") == {"food_line": 2}
+    assert materials_for(manager.option_materials, "greenhouse", "soil_composition", "brown_dirt_and_green_plate", 3) == {"soil_dirt": 3, "soil_grass": 3}  # untouched, still per size unit
+    with pytest.raises(TaskConditionError):
+        resolve_task_condition(tm, load_support_model("mars_colony"), {}, {"materials": {"stock": {"pile_z": {"glass": 1}}}})

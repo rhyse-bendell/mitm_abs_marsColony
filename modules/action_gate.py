@@ -157,7 +157,8 @@ class AgentActionGate:
             if carrying <= 0 and not construction.material_piles(material):
                 return ActionGateResult(False, decision, blockers=["no_pickup_resource_source"], target_id=decision.target_id, metadata={"material": material})
             return self._pass(decision)
-        if carrying <= 0 and isinstance(nodes, dict) and not any(int(getattr(pile, "quantity", 0) or 0) > 0 for pile in nodes.values()):
+        accessible = getattr(getattr(getattr(sim_state, "environment", None), "construction", None), "pile_accessible", lambda _pid: True)
+        if carrying <= 0 and isinstance(nodes, dict) and not any(int(getattr(pile, "quantity", 0) or 0) > 0 and accessible(pid) for pid, pile in nodes.items()):
             return ActionGateResult(
                 False,
                 decision,

@@ -12017,6 +12017,8 @@ class Agent:
             for pile in construction.resource_nodes.values():
                 if int(getattr(pile, "quantity", 0) or 0) <= 0:
                     continue
+                if hasattr(construction, "pile_accessible") and not construction.pile_accessible(pile.pile_id):
+                    continue  # Bin B is reachable only once the bridge is built
                 nodes.append((pile.pile_id, tuple(pile.position)))
             return nodes
 

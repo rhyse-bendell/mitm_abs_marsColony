@@ -962,6 +962,11 @@ class SimulationState:
         apply_to_task_model(self.task_model, self.task_condition, config)
         for key, value in self.task_condition["resources"].items():
             self.construction_parameters[key] = value
+        materials = self.task_condition.get("materials") or {}
+        for pile_id, stock in (materials.get("stock") or {}).items():
+            self.construction_parameters[f"{pile_id}_materials"] = dict(stock)
+        if materials.get("option_units"):
+            self.construction_parameters["option_material_units"] = materials["option_units"]
         self.support_model = apply_to_support_model(base_model, self.task_condition) if base_model else None
 
     def _resolve_agent_controller_spec(self, config, role_id):

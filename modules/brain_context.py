@@ -442,11 +442,15 @@ class BrainContextBuilder:
                     step = next((s for s, sp in cm.project_slots(project) if sp.slot_id == v["design_slot"]), None)
                     need = cm.step_material_need(project, (step or {}).get("component"), v["design_option"]) if step else {}
                     staged = project.get("staged_materials") or {}
-                    short = sorted(m for m, q in need.items() if int(staged.get(m, 0) or 0) + cm.material_stock(m) < q)
+                    short = sorted(m for m, q in need.items() if int(staged.get(m, 0) or 0) + cm.material_stock(m, accessible_only=True) < q)
                     v["materials_needed"] = dict(need)
                     if short:
+                        # out of reach now: used up, or only beyond the bridge before it is built (materials_beyond_bridge says which)
                         v["material_available"] = False
                         v["materials_short"] = short
+                        beyond = sorted(m for m in short if int(staged.get(m, 0) or 0) + cm.material_stock(m) >= need[m])
+                        if beyond:
+                            v["materials_beyond_bridge"] = beyond
             return variants
 
         for project_id, project in sorted(environment.construction.projects.items()):
@@ -671,7 +675,8 @@ class BrainContextBuilder:
         nodes = getattr(getattr(environment, "construction", None), "resource_nodes", None)
         if not isinstance(nodes, dict):
             return True  # unknown model: do not hide the action
-        return any(int(getattr(pile, "quantity", 0) or 0) > 0 for pile in nodes.values())
+        accessible = getattr(environment.construction, "pile_accessible", lambda _pid: True)
+        return any(int(getattr(pile, "quantity", 0) or 0) > 0 and accessible(pid) for pid, pile in nodes.items())
 
     def _world_affordance_summary(self, agent, environment) -> Dict[str, Any]:
         physical_obstacles = [

@@ -278,6 +278,16 @@ class ConstructionManager:
         typed = load_typed_piles(base_path=base_path) if (base_path and self.parameters.get("typed_materials", True)) else None
         self.typed_materials = bool(typed)
         self.option_materials = load_option_materials(base_path=base_path) if typed else {}
+        # A run's task condition may set every option's material units (materials.option_units); it replaces the package table.
+        units = self.parameters.get("option_material_units") if typed else None
+        if isinstance(units, dict):
+            table = {}
+            for stype, slots in units.items():
+                for slot, options in (slots or {}).items():
+                    for option, mats in (options or {}).items():
+                        scaled = {r["material"]: r["per_size_unit"] for r in self.option_materials.get((stype, slot, option), [])}
+                        table[(stype, slot, option)] = [{"material": m, "units": int(q), "per_size_unit": scaled.get(m, False)} for m, q in mats.items() if int(q) > 0]
+            self.option_materials = table
         self.site_material_inventory = {site_id: {} for site_id in self.sites}
         for pile_id, materials in (typed or {}).items():
             pile = self.resource_nodes.get(pile_id)
@@ -288,15 +298,25 @@ class ConstructionManager:
             self.site_material_inventory[pile.site_id] = stock
         self.initial_material_inventory = {site: dict(stock) for site, stock in self.site_material_inventory.items()}
 
-    def material_piles(self, material):
-        """Piles that currently hold at least one unit of ``material`` ('bricks' = the structural bulk)."""
-        if material in (None, "bricks"):
-            return [pid for pid, pile in self.resource_nodes.items() if int(pile.quantity or 0) > 0]
-        return [pid for pid, pile in self.resource_nodes.items() if int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) > 0]
+    def pile_accessible(self, pile_id):
+        """A pile can be taken from only when its site is reachable: Bin B (pile_c, beyond the bridge) needs the bridge built."""
+        pile = self.resource_nodes.get(pile_id)
+        if pile is None:
+            return False
+        if pile.site_id == "site_c":
+            return self.can_transport("site_b", "site_c")
+        return True
 
-    def material_stock(self, material):
-        """Units of ``material`` left across all piles."""
-        return sum(int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) for pile in self.resource_nodes.values())
+    def material_piles(self, material):
+        """Accessible piles that currently hold at least one unit of ``material`` ('bricks' = the structural bulk)."""
+        if material in (None, "bricks"):
+            return [pid for pid, pile in self.resource_nodes.items() if int(pile.quantity or 0) > 0 and self.pile_accessible(pid)]
+        return [pid for pid, pile in self.resource_nodes.items() if int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) > 0 and self.pile_accessible(pid)]
+
+    def material_stock(self, material, *, accessible_only=False):
+        """Units of ``material`` left across all piles (or only those that can be taken from now)."""
+        return sum(int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) for pid, pile in self.resource_nodes.items()
+                   if not accessible_only or self.pile_accessible(pid))
 
     def trip_load(self, pile_id, project_id, material="bricks"):
         """Units one trip picks up: min(carry_capacity, what the project still needs, what the pile holds). Read-only."""
@@ -319,7 +339,7 @@ class ConstructionManager:
         pile = self.resource_nodes.get(pile_id)
         stock = self.site_material_inventory.get(pile.site_id, {}) if pile else {}
         quantity = max(1, int(quantity))
-        if pile is None or int(stock.get(material, 0) or 0) < quantity:
+        if pile is None or not self.pile_accessible(pile_id) or int(stock.get(material, 0) or 0) < quantity:
             return False
         stock[material] -= quantity
         return True
@@ -1290,7 +1310,7 @@ class ConstructionManager:
         """Committed pickup: bricks leave the pile when taken, so two agents cannot hold the same brick."""
         pile = self.resource_nodes.get(pile_id)
         quantity = max(1, int(quantity))
-        if pile is None:
+        if pile is None or not self.pile_accessible(pile_id):
             return False
         if self.site_resource_inventory.get(pile.site_id, 0) < quantity:
             self._sync_pile_quantity(pile)
