@@ -86,6 +86,19 @@ def _content_text(value: Any) -> str:
     return ""
 
 
+class _HeldBeliefs(set):
+    """The held DIK ids (a set, as before) plus ``variants``: the held elements this agent holds a WRONG version of
+    (modules/dik_error.py; empty when no DIK errors occurred)."""
+
+    def __init__(self, ids=(), variants=None):
+        super().__init__(ids)
+        self.variants = dict(variants or {})
+
+
+def _variants_of(held_ids):
+    return getattr(held_ids, "variants", None) or {}
+
+
 def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[str, Any]], held_ids, task_id: str, seed_key: str) -> dict[str, Any]:
     """Procedural Baseline decision rule for a specification choice (a documented POLICY, not Mecha behaviour).
 
@@ -106,7 +119,7 @@ def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[st
     spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
     if spec is None or not members:
         return choice
-    consistent = set(spec.options_consistent_with(held_ids or ()))
+    consistent = set(spec.options_consistent_with(held_ids or (), _variants_of(held_ids)))
     pool = [a for a in members if a.get("design_option") in consistent]
     pool = pool or list(members)
     options = sorted(a.get("design_option") for a in pool)
@@ -1807,12 +1820,14 @@ class RuleBrain(BrainProvider):
             held = set(held_dik.get("data") or wm.get("data") or []) | set(held_dik.get("information") or wm.get("information") or [])
             held |= {normalize_rule_token(k) for k in (held_dik.get("knowledge") or wm.get("knowledge") or [])}
             seed_key = str(((getattr(context_packet, "task_context", {}) or {}).get("policy_seed_key")) or "ctx")
+            variants = dict(held_dik.get("variants") or {})
         else:
             cognitive = context_packet.individual_cognitive_state
             task_id = str((getattr(context_packet, "static_task_context", {}) or {}).get("task_id") or "mars_colony")
             held = set(cognitive.get("data_summary", [])) | set(cognitive.get("information_summary", [])) | {normalize_rule_token(k) for k in cognitive.get("knowledge_summary", [])}
             seed_key = "ctx"
-        return held, task_id, seed_key
+            variants = dict(cognitive.get("belief_variants") or {})
+        return _HeldBeliefs(held, variants), task_id, seed_key
 
     def _apply_design_choice_policy(self, action_scores, sorted_affordances, context_packet, *, is_request) -> None:
         """Score down the non-committed options of every offered slot so each slot counts as ONE variant in the family pick
@@ -1840,7 +1855,7 @@ class RuleBrain(BrainProvider):
         spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
         if spec is None:
             return False
-        consistent = set(spec.options_consistent_with(held or ()))
+        consistent = set(spec.options_consistent_with(held or (), _variants_of(held)))
         return bool(consistent) and choice.get("design_option") not in consistent
 
     VIP_FLOOR_BASIS = ("D_ARCH_VIP_FLOOR_PINK", "D_SHARED_PHASE2_TARGET")

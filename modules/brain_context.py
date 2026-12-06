@@ -1014,6 +1014,9 @@ class BrainContextBuilder:
             "data_summary": data_summary,
             "information_summary": information_summary,
             "knowledge_summary": knowledge_summary,
+            # held elements this agent holds a WRONG version of (modules/dik_error.py); present only when there are any, so a run
+            # without DIK errors builds exactly the same context as before. These are the agent's own beliefs, not a truth label.
+            **({"belief_variants": dict(sorted(agent.dik_belief_variants.items()))} if getattr(agent, "dik_belief_variants", None) else {}),
             "known_gaps": list(agent.known_gaps),
             "support_reasoning": support_reasoning,
             "task_methods": task_methods,

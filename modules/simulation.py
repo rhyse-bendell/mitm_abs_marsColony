@@ -192,6 +192,9 @@ class SimulationState:
         if isinstance(construction_parameters, dict):
             self.construction_parameters.update(construction_parameters)
         self._resolve_task_condition(task_id)
+        from modules.dik_error import resolve_dik_error_condition
+
+        self.dik_error_condition = resolve_dik_error_condition(self.experimental_settings.get("dik_error"))  # all rates 0 unless the run sets them
         if phases is None and self.task_model.phases:
             phases = [
                 {
@@ -497,6 +500,7 @@ class SimulationState:
             if self.seed is not None:
                 agent.run_seed = self.seed
                 agent._rng = random.Random(f"{self.seed}:{agent.agent_id}")
+            agent.dik_error_condition = dict(self.dik_error_condition)
             construct_values = dict(config.get("constructs", {}))
             run_settings = self.experimental_settings
             agent_settings = dict((run_settings.get("per_agent") or {}).get(config.get("name", role_id), {}) or {})
@@ -1346,6 +1350,7 @@ class SimulationState:
         return {
             "experimental_panel": self._experimental_manifest() if getattr(self, "agents", None) else {"run_level_settings": dict(self.experimental_settings)},
             "task_condition": getattr(self, "task_condition", None),
+            "dik_error": getattr(self, "dik_error_condition", None),
             "controller_assignments": self.controller_manifest() if getattr(self, "agents", None) else {},
             "configured_brain_backend": self.configured_brain_backend,
             "effective_brain_backend": self.effective_brain_backend,
@@ -1720,6 +1725,16 @@ class SimulationState:
             self.logger.log_event(self.time, "terminal_state_reached", {"terminal_state": reason, "sim_time": float(self.time), "mission_success_evaluated": False})
         return reason
 
+    def _dik_error_measures(self):
+        """The run's DIK error condition, team accuracy kept apart from team agreement, and per-agent error/conflict/repair counts."""
+        from modules.dik_error import team_accuracy_and_agreement
+
+        return {
+            "condition": dict(getattr(self, "dik_error_condition", None) or {}),
+            "team": team_accuracy_and_agreement(self.agents),
+            "per_agent": {a.name: a.dik_error_snapshot() for a in self.agents if hasattr(a, "dik_error_snapshot")},
+        }
+
     def _experimental_process_measures(self):
         """Smallest set of process measures needed to verify the seven manipulations; per agent and summed per team."""
         per_agent = {a.name: {"resolved_constituents": dict((getattr(a, "experimental_profile", {}) or {}).get("resolved_constituents", {})), **a.experimental_metrics_snapshot()} for a in self.agents}
@@ -1849,6 +1864,7 @@ class SimulationState:
             },
             "team_plan_process": self.plan_process.summary(self.time, len(self.agents)),
             "experimental": self._experimental_process_measures(),
+            "dik_error": self._dik_error_measures(),
             "action_feedback": {
                 "repeated_action_failure_events": int(events_by_type.get("repeated_action_failure", 0)),
                 "agents_final_action_outcomes": {a.agent_id: list(getattr(a, "recent_action_outcomes", [])[-3:]) for a in self.agents},
