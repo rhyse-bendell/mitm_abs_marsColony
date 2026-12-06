@@ -20,7 +20,10 @@ import os
 import sys
 from collections import Counter, defaultdict
 
-csv.field_size_limit(sys.maxsize)
+try:
+    csv.field_size_limit(sys.maxsize)
+except OverflowError:  # Windows: C long is 32-bit
+    csv.field_size_limit(2**31 - 1)
 
 ROLE_PREFIX = {"ARCH": "architect", "ENG": "engineer", "BOT": "botanist", "SHARED": "team"}
 CHECKPOINTS = (300, 600, 1000, 1800, 3000)
