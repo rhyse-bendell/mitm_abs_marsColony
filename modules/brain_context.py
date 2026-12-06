@@ -519,7 +519,7 @@ class BrainContextBuilder:
                 legal.append({**base, "action_type": ExecutableActionType.VALIDATE_CONSTRUCTION.value, "utility": utility_for(ExecutableActionType.VALIDATE_CONSTRUCTION, target_kind="build"),
                               "validation_failed": failed_here, "validation_candidate": not failed_here,
                               "validation_ready": validation_ready, "validation_blockers": [] if validation_ready else [str(b) for b in (readiness.get("blockers") or ["validation_not_ready"])]})
-            if progressed and environment.construction.observed_validation_failure(project):
+            if progressed and not fetchable and environment.construction.observed_validation_failure(project):
                 # REPAIR is advertised only where an error has been OBSERVED (a failed validation). Whether the agent's own
                 # knowledge can ground the repair is stated up front (the same check that gates execution) so the Pilot can
                 # choose to acquire grounding instead of picking a repair that predictably fails.

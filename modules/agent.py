@@ -12771,6 +12771,10 @@ class Agent:
                                 _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "specification_required" if not slot_id else errors[0], "project_status": project.get("status")})
                                 continue
                             spec = next(sp for _st, sp in construction.project_slots(project) if sp.slot_id == slot_id)
+                            if hasattr(construction, "missing_materials_for_option") and construction.missing_materials_for_option(project_id, slot_id, str(new_option)):
+                                # the rework's materials must be carried first (typed bricks); no exposure is consumed and nothing changes
+                                _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "materials_needed", "slot_id": slot_id, "project_status": project.get("status")})
+                                continue
                             slipped = self._rng.random() > fidelity
                             realized = str(new_option) if not slipped else self._rng.choice(sorted(o for o in spec.options if o != str(new_option)))
                             if construction.repair_specification(project_id, slot_id=slot_id, intended=str(new_option), realized=realized, slipped=slipped, fidelity=fidelity, actor=self.name, sim_time=now_t, episode=episode):
@@ -13184,12 +13188,18 @@ class Agent:
                         _set_action_stage(action, "en_route", {"target_id": pickup_id, "target_kind": "pickup"})
                         continue
                     _set_action_stage(action, "arrived", {"target_id": pickup_id, "target_kind": "pickup"})
-                    taken = environment.construction.take_from_pile(pickup_id, 1) if material == "bricks" else environment.construction.take_material_from_pile(pickup_id, material, 1)
+                    # One trip carries a load: up to carry_capacity units (a cart load; a task-condition factor), never more than the
+                    # project still needs or the pile holds.
+                    load = environment.construction.trip_load(pickup_id, project_id, material) if hasattr(environment.construction, "trip_load") else 1
+                    if load <= 0:
+                        state["pickup_source_id"] = None
+                        continue
+                    taken = environment.construction.take_from_pile(pickup_id, load) if material == "bricks" else environment.construction.take_material_from_pile(pickup_id, material, load)
                     if not taken:
                         # Another agent took the last brick first; the pile is empty, so nothing is carried.
                         state["pickup_source_id"] = None
                         continue
-                    state["carrying"] = {"resource_type": material, "quantity": 1}
+                    state["carrying"] = {"resource_type": material, "quantity": load}
                     state["stage"] = "in_transit"
                     dropoff = _build_target(project_id)
                     if dropoff is not None:
@@ -13229,9 +13239,11 @@ class Agent:
 
                 environment.construction.assign_builder(project_id, self.name)
                 if material == "bricks":
-                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=1, from_carried=True)
+                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
+                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=carried_qty, from_carried=True, source_pile_id=state.get("pickup_source_id"))
                 else:
-                    delivered_ok = environment.construction.deliver_material(project_id, material, quantity=1)
+                    carried_qty = max(1, int(carrying.get("quantity", 1) or 1))
+                    delivered_ok = environment.construction.deliver_material(project_id, material, quantity=carried_qty, source_pile_id=state.get("pickup_source_id"))
                 if delivered_ok:
                     self._note_taskwork(project_id, "transport", sim_state=sim_state)
                 if not delivered_ok:

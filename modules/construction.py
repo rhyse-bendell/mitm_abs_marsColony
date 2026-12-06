@@ -298,6 +298,21 @@ class ConstructionManager:
         """Units of ``material`` left across all piles."""
         return sum(int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) for pile in self.resource_nodes.values())
 
+    def trip_load(self, pile_id, project_id, material="bricks"):
+        """Units one trip picks up: min(carry_capacity, what the project still needs, what the pile holds). Read-only."""
+        carry = max(1, int(self.parameters.get("carry_capacity", 1) or 1))
+        pile = self.resource_nodes.get(pile_id)
+        if pile is None:
+            return 0
+        project = self.projects.get(str(project_id or "")) or {}
+        if material in (None, "bricks"):
+            held = int(self.site_resource_inventory.get(pile.site_id, 0) or 0)
+            need = int((project.get("required_resources") or {}).get("bricks", 0) or 0) - int((project.get("delivered_resources") or {}).get("bricks", 0) or 0)
+        else:
+            held = int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0)
+            need = int(self.outstanding_materials(project_id).get(material, 0) or 0)
+        return max(0, min(carry, held, need if project else carry))
+
     def take_material_from_pile(self, pile_id, material, quantity=1):
         if material in (None, "bricks"):
             return self.take_from_pile(pile_id, quantity)
@@ -341,15 +356,35 @@ class ConstructionManager:
         staged = (project or {}).get("staged_materials") or {}
         return {m: q - int(staged.get(m, 0) or 0) for m, q in (pending.get("need") or {}).items() if q - int(staged.get(m, 0) or 0) > 0}
 
-    def deliver_material(self, project_id, material, quantity=1):
-        """A carried unit of a specific material arrives at the project. Accepted only while the project is waiting on it."""
+    def deliver_material(self, project_id, material, quantity=1, source_pile_id=None):
+        """A carried load of a specific material arrives at the project. Accepted only while the project is waiting on it; units beyond
+        what it still needs go back to the pile they came from (a load is never lost)."""
         project = self.projects.get(str(project_id or ""))
-        if not isinstance(project, dict) or int(self.outstanding_materials(project_id).get(material, 0)) <= 0:
+        outstanding = int(self.outstanding_materials(project_id).get(material, 0))
+        if not isinstance(project, dict) or outstanding <= 0:
             return False
+        quantity = max(1, int(quantity))
+        accepted = min(quantity, outstanding)
+        if quantity > accepted and source_pile_id:
+            self.return_material_to_pile(source_pile_id, material, quantity - accepted)
         staged = project.setdefault("staged_materials", {})
-        staged[material] = int(staged.get(material, 0) or 0) + max(1, int(quantity))
+        staged[material] = int(staged.get(material, 0) or 0) + accepted
         self.update_project_provenance(project_id, event="project_materials_staged", sim_time=None)
         return True
+
+    def missing_materials_for_option(self, project_id, slot_id, option):
+        """Read the materials a (re)build of ``slot_id`` with ``option`` still lacks at the project; records them as the project's
+        material_need when something is missing. Consumes nothing."""
+        project = self.projects.get(str(project_id or ""))
+        spec = next((sp for _step, sp in self.project_slots(project) if sp.slot_id == slot_id), None) if isinstance(project, dict) else None
+        if spec is None:
+            return {}
+        need = self.step_material_need(project, spec.component, option)
+        staged = project.get("staged_materials") or {}
+        missing = {m: q - int(staged.get(m, 0) or 0) for m, q in need.items() if int(staged.get(m, 0) or 0) < q}
+        if missing:
+            project["material_need"] = {"component": spec.component, "slot_id": slot_id, "option": option, "need": dict(need)}
+        return missing
 
     def _claim_step_materials(self, project, component, option, *, slot_id=None):
         """Consume the step's materials from what is staged at the project, or record what is still needed. Returns the missing map."""
@@ -1374,7 +1409,7 @@ class ConstructionManager:
         return True, "started"
 
 # Resource delivery updates inventory readiness, but does not imply structural or epistemic completion.
-    def deliver_resource(self, project_id, resource_type, quantity=1, from_carried=False):
+    def deliver_resource(self, project_id, resource_type, quantity=1, from_carried=False, source_pile_id=None):
         resolved_id = self.resolve_project_id(project_id, create_if_missing=True)
         project = self.projects.get(resolved_id)
         if not project or resource_type != "bricks":
@@ -1387,6 +1422,8 @@ class ConstructionManager:
         required = int(project["required_resources"].get(resource_type, 0) or 0)
         current = int(project["delivered_resources"].get(resource_type, 0) or 0)
         delivered_next = min(required, current + int(quantity))
+        if from_carried and source_pile_id and current + int(quantity) > delivered_next:
+            self.return_to_pile(source_pile_id, current + int(quantity) - delivered_next)  # the part of a load the project no longer needs
         project["delivered_resources"][resource_type] = delivered_next
         staged_state = dict(project.get("staged_resources") or {})
         staged_state[resource_type] = min(required, int(staged_state.get(resource_type, 0) or 0) + int(quantity))

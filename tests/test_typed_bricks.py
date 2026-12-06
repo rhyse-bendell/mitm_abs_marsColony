@@ -97,3 +97,30 @@ def test_without_a_task_package_inventory_nothing_changes():
     manager.sites["site_b"].capacity = 4
     pid, _ = manager.create_project("site_b", "greenhouse")
     assert manager.step_material_need(manager.projects[pid], "place_greenhouse_soil", "brown_dirt_and_green_plate") == {}
+
+
+def test_a_trip_carries_a_cart_load_capped_by_need_and_stock(cm):
+    cm.parameters["carry_capacity"] = 4
+    pid = _staged(cm, "water_generator")
+    assert cm.execute_build_step(pid, actor="A", intended_option="gray_blocks")[1] == "materials_needed"
+    assert cm.trip_load("pile_a", pid, "foundation") == 4  # needs 4
+    cm.deliver_material(pid, "foundation", 1) if cm.take_material_from_pile("pile_a", "foundation") else None
+    assert cm.trip_load("pile_a", pid, "foundation") == 3  # only what is still needed
+
+
+def test_the_unneeded_part_of_a_load_goes_back_to_its_pile(cm):
+    pid = _staged(cm, "food_connector")
+    cm.execute_build_step(pid, actor="A", intended_option="dark_green")
+    before = cm.site_material_inventory["site_a"]["food_line"]
+    assert cm.take_material_from_pile("pile_a", "food_line", 3)
+    assert cm.deliver_material(pid, "food_line", 3, source_pile_id="pile_a")  # the project needed 1
+    assert cm.site_material_inventory["site_a"]["food_line"] == before - 1
+    assert cm.projects[pid]["staged_materials"]["food_line"] == 1
+
+
+def test_carry_capacity_is_a_task_condition_factor():
+    from modules.support_accounting import load_support_model
+    from modules.task_condition import resolve_task_condition
+
+    cond = resolve_task_condition(load_task_model("mars_colony"), load_support_model("mars_colony"), {"carry_capacity": 4}, {"resources": {"carry_capacity": 2}})
+    assert cond["resources"]["carry_capacity"] == 2 and "resources.carry_capacity" in cond["overridden"]
