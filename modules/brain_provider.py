@@ -88,14 +88,16 @@ def _content_text(value: Any) -> str:
 def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[str, Any]], held_ids, task_id: str, seed_key: str) -> dict[str, Any]:
     """Procedural Baseline decision rule for a specification choice (a documented POLICY, not Mecha behaviour).
 
-    Among the offered options of the slot ``choice`` belongs to, the Procedural Pilot commits to ONE: if it holds a DIK element that
-    states the slot's requirement it intends a compliant option (uniformly among the compliant ones); otherwise it draws uniformly
-    among all offered options. The draw is stable for that agent, project and slot. Whether the realized artifact is valid is decided
-    later by the Environment, and an execution slip can still change the realized option.
+    Among the offered options of the slot ``choice`` belongs to, the Procedural Pilot commits to ONE, drawn uniformly among the
+    options its held DIK does not rule out (``SlotSpec.options_consistent_with``). Holding a fully specifying element leaves only
+    compliant options; a partial element (e.g. "soil needs a brown 2x2" alone) removes only what it actually excludes; holding
+    nothing relevant leaves the whole menu. The Pilot never sees the compliant set itself. The draw is stable for that agent,
+    project and slot. Whether the realized artifact is valid is decided later by the Environment, and an execution slip can still
+    change the realized option.
     """
     if not isinstance(choice, dict) or not choice.get("design_slot"):
         return choice
-    from modules.construction_spec import load_construction_specs, requirement_held
+    from modules.construction_spec import load_construction_specs
 
     key = (choice.get("action_type"), choice.get("target_id"), choice.get("design_slot"))
     members = [a for a in allowed_actions if isinstance(a, dict) and (a.get("action_type"), a.get("target_id"), a.get("design_slot")) == key]
@@ -103,7 +105,8 @@ def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[st
     spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
     if spec is None or not members:
         return choice
-    pool = [a for a in members if a.get("design_option") in spec.compliant] if requirement_held(spec, held_ids) else list(members)
+    consistent = set(spec.options_consistent_with(held_ids or ()))
+    pool = [a for a in members if a.get("design_option") in consistent]
     pool = pool or list(members)
     options = sorted(a.get("design_option") for a in pool)
     pick = random.Random(f"{seed_key}|{choice.get('target_id')}|{choice.get('design_slot')}|{choice.get('action_type')}").choice(options)
