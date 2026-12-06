@@ -1,8 +1,8 @@
 element_id,element_type,label,description,role_scope,phase_scope,canonical,enabled,canonical_source,notes
 D_SHARED_TEAM_MISSION,data,Team mission is maximize colonist survival,The team goal is to save as many colonists as possible within the allotted time.,team,all,True,True,SRC_TEAM_SHARED,Shared objective statement.
 D_SHARED_PLANNING_REVIEW_ORDER,data,Review shared folders then role brief,"Players should review shared information, then role information, then plan/execute.",team,planning,True,True,SRC_TEAM_SHARED,Used for normative planning progression.
-D_SHARED_PHASE1_TARGET_50_CIV,data,Phase 1 target = 50 civilians,First wave target is 50 civilians.,team,phase1,True,True,SRC_TEAM_SHARED,Phase 1 objective.
-D_SHARED_PHASE2_TARGET_40_CIV_20_VIP,data,Phase 2 target = 40 civilians + 20 VIPs,Second wave target is 40 civilians and 20 VIPs.,team,phase2,True,True,SRC_TEAM_SHARED,Task-design-backed phase target.
+D_SHARED_PHASE1_TARGET,data,Phase 1 target = 50 civilians,First wave target is 50 civilians.,team,phase1,True,True,SRC_TEAM_SHARED,Phase 1 objective.
+D_SHARED_PHASE2_TARGET,data,Phase 2 target = 30 civilians + 20 VIPs,Second wave adds 30 civilians and 20 VIPs.,team,phase2,True,True,SRC_TEAM_SHARED,Task-design-backed phase target.
 D_SHARED_BUILD_TYPES,data,Core structure types,"Colony requires Water Generators, Greenhouses, and Housing.",team,all,True,True,SRC_TEAM_SHARED,Shared task framing.
 D_SHARED_ANY_MEMBER_CAN_BUILD_ANY_STRUCTURE,data,Any member may build any structure type,Any team member may contribute to any structure type in the construction zone.,team,phase1,True,True,SRC_TEAM_SHARED,Important for generalized action selection.
 D_SHARED_WHITEBOARD_AVAILABLE,data,Whiteboard available,"Team may use whiteboard to make notes, sketch plans, and design a functioning colony.",team,all,True,True,SRC_WHITEBOARD,Shared externalization medium.
@@ -61,7 +61,7 @@ I_ENG_CONNECTOR_RULES,information,Connector bundle,Food connector and water conn
 I_ENG_DISTRIBUTION_TOPOLOGY,information,Water distribution topology bundle,"Max two structures, even split, direct connection only.",engineer,all,True,True,SRC_ENGINEER_BRIEF,Engineer bundle.
 K_COLONY_SURVIVAL_REQUIRES_HOUSING_FOOD_WATER,knowledge,Colony survival requires housing food and water,"Integrated understanding that colony viability depends jointly on shelter, food, and water.",team,all,True,True,derived,Core integrative knowledge.
 K_PHASE1_SUPPORT_TARGET,knowledge,Phase 1 support target,Understanding that current colony must support 50 civilians in phase 1.,team,phase1,True,True,derived,Phase target knowledge.
-K_PHASE2_SUPPORT_TARGET,knowledge,Phase 2 support target,Understanding that colony must support 40 civilians and 20 VIPs in phase 2.,team,phase2,True,True,derived,Phase target knowledge.
+K_PHASE2_SUPPORT_TARGET,knowledge,Phase 2 support target,Understanding that colony must support 30 more civilians and 20 VIPs in phase 2.,team,phase2,True,True,derived,Phase target knowledge.
 K_HOUSE_VALIDITY_REQUIREMENTS,knowledge,Valid house requirements,Integrated understanding of what makes a house valid.,architect,all,True,True,derived,Can support validation and construction.
 K_HOUSE_SUPPORT_DEPENDENCIES,knowledge,House support dependencies,Integrated understanding that a house contributes only when connected to food and water.,architect,all,True,True,derived,Housing dependency knowledge.
 K_GREENHOUSE_VALIDITY_REQUIREMENTS,knowledge,Valid greenhouse requirements,Integrated understanding of what makes a greenhouse valid.,botanist,all,True,True,derived,Can support validation and construction.

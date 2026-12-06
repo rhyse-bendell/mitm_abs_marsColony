@@ -21,7 +21,7 @@ class GoalStackAndPlanGroundingTests(unittest.TestCase):
     def test_phase_transition_updates_goal_statuses(self):
         sim = SimulationState(phases=[])
         agent = sim.agents[0]
-        phase2_goal = agent.goal_registry.get("G_PHASE2_SUPPORT_40_CIV_20_VIP")
+        phase2_goal = agent.goal_registry.get("G_PHASE2_SUPPORT")
         self.assertIsNotNone(phase2_goal)
         agent._update_goal_states_from_runtime(sim, sim.environment)
         self.assertIn(phase2_goal.status, {"inactive", "candidate", "blocked", "active"})
@@ -35,7 +35,7 @@ class GoalStackAndPlanGroundingTests(unittest.TestCase):
         agent._seed_task_defined_goals()
 
         team_packet = env.knowledge_packets["Team_Info"]
-        wanted = {"D_SHARED_PLANNING_REVIEW_ORDER", "D_SHARED_PHASE1_TARGET_50_CIV", "D_SHARED_PHASE2_TARGET_40_CIV_20_VIP"}
+        wanted = {"D_SHARED_PLANNING_REVIEW_ORDER", "D_SHARED_PHASE1_TARGET", "D_SHARED_PHASE2_TARGET"}
         for d in team_packet["data"]:
             if d.id in wanted:
                 agent.mental_model["data"].add(d)

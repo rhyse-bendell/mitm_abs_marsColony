@@ -1642,7 +1642,7 @@ class ConstructionManager:
                 self._support_model_cache[task_id] = load_support_model(task_id)
             except FileNotFoundError:
                 self._support_model_cache[task_id] = None
-        model = self._support_model_cache[task_id]
+        model = getattr(self, "run_support_model", None) or self._support_model_cache[task_id]
         a, b = str(type_a or "").strip().lower(), str(type_b or "").strip().lower()
         if model is None:  # task package without a support model: previous endpoint rule
             expected_pair = {"house", "housing", "water_generator"} if support_type == "water" else {"house", "housing", "greenhouse"}

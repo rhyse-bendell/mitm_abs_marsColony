@@ -191,6 +191,7 @@ class SimulationState:
         self.construction_parameters = _load_task_construction_defaults(task_id)
         if isinstance(construction_parameters, dict):
             self.construction_parameters.update(construction_parameters)
+        self._resolve_task_condition(task_id)
         if phases is None and self.task_model.phases:
             phases = [
                 {
@@ -204,11 +205,18 @@ class SimulationState:
                 }
                 for p in self.task_model.phases
             ]
+        if phases is not None and self.task_condition and self.task_condition.get("overridden"):
+            from modules.task_condition import apply_to_phases
+
+            phases = apply_to_phases(phases, self.task_condition)
         self.environment = Environment(
             phases=phases,
             task_model=self.task_model,
             construction_parameters=self.construction_parameters,
         )
+        if self.support_model is not None:
+            # Every support evaluator of this run reads the condition-adjusted model (see ConstructionManager.support_model_for_run).
+            self.environment.construction.run_support_model = self.support_model
         self.agents = []
         self.num_runs = num_runs
         self.flash_mode = flash_mode
@@ -934,6 +942,28 @@ class SimulationState:
             "mechanism_hook_keys": [f"{k[0]}::{k[1]}::{k[2]}" for k in sorted(getattr(agent, "hook_effects", {}).keys())],
         }
 
+    def _resolve_task_condition(self, task_id):
+        """Resolve the run's task condition (defaults + experimental_settings['task_condition']) and apply it before the world is built."""
+        from modules.support_accounting import load_support_model
+        from modules.task_condition import apply_to_support_model, apply_to_task_model, load_condition_config, resolve_task_condition
+
+        self.task_condition = None
+        self.support_model = None
+        try:
+            base_model = load_support_model(task_id)
+        except FileNotFoundError:
+            base_model = None
+        config = load_condition_config(task_id)
+        overrides = self.experimental_settings.get("task_condition")
+        if not config and not overrides:
+            self.support_model = base_model
+            return
+        self.task_condition = resolve_task_condition(self.task_model, base_model or {}, self.construction_parameters, overrides)
+        apply_to_task_model(self.task_model, self.task_condition, config)
+        for key, value in self.task_condition["resources"].items():
+            self.construction_parameters[key] = value
+        self.support_model = apply_to_support_model(base_model, self.task_condition) if base_model else None
+
     def _resolve_agent_controller_spec(self, config, role_id):
         """This agent's own ControllerSpec: run-level assignment by agent name or role, else the agent config's `controller`.
 
@@ -1310,6 +1340,7 @@ class SimulationState:
         cfg = self.brain_backend_config
         return {
             "experimental_panel": self._experimental_manifest() if getattr(self, "agents", None) else {"run_level_settings": dict(self.experimental_settings)},
+            "task_condition": getattr(self, "task_condition", None),
             "controller_assignments": self.controller_manifest() if getattr(self, "agents", None) else {},
             "configured_brain_backend": self.configured_brain_backend,
             "effective_brain_backend": self.effective_brain_backend,
@@ -1611,6 +1642,7 @@ class SimulationState:
                     "to_index": self.environment.current_phase_index,
                 },
             )
+            self._snapshot_rubric(previous_phase, "phase_end")
         for project in self.environment.construction.projects.values():
             if isinstance(project, dict):
                 self.team_knowledge_manager.upsert_construction_artifact(project, self.time)
@@ -1722,6 +1754,33 @@ class SimulationState:
         except Exception as exc:  # reporting must not break shutdown
             return {"schema": "outcome_breakdown/1", "error": repr(exc)}
 
+    def _rubric_needs_for(self, phase):
+        needs = (getattr(self, "task_condition", None) or {}).get("needs_by_phase") or {}
+        values = needs.get((phase or {}).get("id"))
+        if not values:
+            return None
+        return {k: v for k, v in values.items() if not k.startswith("cumulative_")}
+
+    def _evaluate_rubric(self, phase):
+        """Experimenter-rubric outcome against the cumulative needs of ``phase`` (read-only; None without a support model)."""
+        from modules.rubric_outcome import evaluate_rubric
+
+        model = getattr(self, "support_model", None)
+        if not model:
+            return None
+        result = evaluate_rubric(self.environment.construction, model, needs=self._rubric_needs_for(phase))
+        result["phase"] = (phase or {}).get("id")
+        return result
+
+    def _snapshot_rubric(self, phase, reason):
+        result = self._evaluate_rubric(phase)
+        if result is None:
+            return
+        result.update({"time": round(float(self.time), 2), "reason": reason})
+        snapshots = self.__dict__.setdefault("rubric_snapshots", {})
+        snapshots[str(result.get("phase") or (phase or {}).get("name") or len(snapshots))] = result
+        self.logger.log_event(self.time, "rubric_snapshot", {"phase": result.get("phase"), "reason": reason, "counts": result["counts"]})
+
     def _final_measures(self):
         """Authoritative end-of-run state read from the simulator (construction / environment)."""
         construction = self.environment.construction
@@ -1775,6 +1834,11 @@ class SimulationState:
                 "resource_piles": piles,
                 "bridges": bridges,
                 "site_capacity": construction.get_site_capacity_summary(),
+            },
+            "task_condition": getattr(self, "task_condition", None),
+            "experimenter_rubric": {
+                "end_of_run": self._evaluate_rubric(phase),
+                "phase_end_snapshots": dict(getattr(self, "rubric_snapshots", {}) or {}),
             },
             "team_plan_process": self.plan_process.summary(self.time, len(self.agents)),
             "experimental": self._experimental_process_measures(),

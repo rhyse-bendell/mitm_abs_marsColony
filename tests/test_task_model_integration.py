@@ -84,7 +84,7 @@ class TaskModelIntegrationTests(unittest.TestCase):
         agent.allowed_packet = ["Team_Info", "Engineer_Info"]
 
         team_packet = env.knowledge_packets["Team_Info"]
-        wanted = {"D_SHARED_PLANNING_REVIEW_ORDER", "D_SHARED_PHASE1_TARGET_50_CIV", "D_SHARED_PHASE2_TARGET_40_CIV_20_VIP"}
+        wanted = {"D_SHARED_PLANNING_REVIEW_ORDER", "D_SHARED_PHASE1_TARGET", "D_SHARED_PHASE2_TARGET"}
         for d in team_packet["data"]:
             if d.id in wanted:
                 agent.mental_model["data"].add(d)
