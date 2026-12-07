@@ -17,13 +17,27 @@ import hashlib
 import json
 from typing import Any, Dict, List, Tuple
 
-PROMPT_VERSION = "canonical_choice_v2"
+PROMPT_VERSION = "canonical_choice_v3"
+# v3 (2026-12-07 interface audit): held DIK is shown as the agent's beliefs (modules/llm_belief_view.py), every task-package id is replaced by an
+# opaque alias, and a few affordance fields v2 dropped are kept. v2 is unchanged (bit-identical prompts) for replicating earlier runs.
+BELIEF_VIEW_VERSIONS = frozenset({"canonical_choice_v3"})
 
 SYSTEM_PROMPTS = {
     "canonical_choice_v2": (
         "You control one crew member in a Mars colony construction task. You know only what appears in the CONTEXT below; "
         "nothing else about the world is available to you. Each turn you must choose exactly ONE of the listed executable_actions "
         "by its affordance_id. blocked_actions are listed for information only: they have no affordance_id and cannot be chosen. You cannot create new actions, targets or arguments. "
+        "Reply with a single JSON object and nothing else: "
+        '{"affordance_id": "<one id from executable_actions>", "arguments": {}, "decision_note": "<optional, at most one short sentence>"}. '
+        "Put arguments only if the chosen action lists action_args; copy them unchanged."
+    ),
+    "canonical_choice_v3": (
+        "You control one crew member in a Mars colony construction task. You know only what appears in the CONTEXT below; "
+        "nothing else about the world is available to you. held_dik.beliefs is what you remember from what you have read, been told or worked out: "
+        "it is your own memory, not a guarantee of what is true. design_beliefs says, for each design choice currently offered, which options your memory allows. "
+        "Labels such as D-1a2b3 only name pieces of information you hold or lack; they carry no meaning of their own. "
+        "Each turn you must choose exactly ONE of the listed executable_actions by its affordance_id. "
+        "blocked_actions are listed for information only: they have no affordance_id and cannot be chosen. You cannot create new actions, targets or arguments. "
         "Reply with a single JSON object and nothing else: "
         '{"affordance_id": "<one id from executable_actions>", "arguments": {}, "decision_note": "<optional, at most one short sentence>"}. '
         "Put arguments only if the chosen action lists action_args; copy them unchanged."
@@ -37,6 +51,9 @@ AFFORDANCE_OPTIONAL = (
     "consult_artifact_type", "externalize_kind", "design_slot", "design_slot_label", "design_option", "material", "material_outstanding", "material_for", "cart_load", "cart_capacity", "materials_outstanding", "site_deficits", "materials_needed", "materials_short", "materials_beyond_bridge", "vip_floor", "floor_units_allowed", "soil_units_allowed", "provision_unsolicited", "provision_solicited", "response_to_request", "can_provide", "cannot_provide", "request_age_s", "dik_gap_count", "externalize_gap", "team_plan_opportunity",
     "addresses_support_subgoals", "serves_task_methods", "reinspect_informative", "source_state",
 )
+# Kept in v3 only (v2 dropped them): which typed materials a project waits on, the connector type, the structure a delivery is for, and the
+# structure size this agent's own DIK justifies.
+AFFORDANCE_OPTIONAL_V3 = ("typed_materials_outstanding", "connection_type", "project_type", "demand_size_units")
 BUILT_STATE_KEYS = ("structure_id", "structure_type", "project_status", "state", "material_progress", "physical_build_progress", "resource_complete",
                     "required_resources", "delivered_resources", "ready_for_validation", "validation_failed", "observed_repair_need")
 
@@ -59,8 +76,8 @@ def affordance_id(index: int) -> str:
     return f"a{index}"
 
 
-def curate_affordance(index: int, aff: Dict[str, Any], optional: bool = True) -> Dict[str, Any]:
-    keys = AFFORDANCE_ESSENTIAL + (AFFORDANCE_OPTIONAL if optional else ())
+def curate_affordance(index: int, aff: Dict[str, Any], optional: bool = True, extra: Tuple[str, ...] = ()) -> Dict[str, Any]:
+    keys = AFFORDANCE_ESSENTIAL + ((AFFORDANCE_OPTIONAL + tuple(extra)) if optional else ())
     row = {"affordance_id": affordance_id(index)}
     row.update({k: aff[k] for k in keys if k in aff and aff[k] not in (None, [], {}, "")})
     return row
@@ -107,6 +124,9 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
     if prompt_version not in SYSTEM_PROMPTS:
         raise ValueError(f"unknown prompt version {prompt_version!r}")
     system = SYSTEM_PROMPTS[prompt_version]
+    belief_mode = prompt_version in BELIEF_VIEW_VERSIONS
+    belief_view = (canonical.get("belief_view") or {}) if belief_mode else {}
+    extra_fields = AFFORDANCE_OPTIONAL_V3 if belief_mode else ()
     legal = list(canonical.get("executable_actions") or [])
     blocked = list(canonical.get("blocked_actions") or [])
     rejection = canonical.get("last_rejection")
@@ -129,6 +149,8 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
         "known_gaps": sorted(str(g) for g in (canonical.get("known_gaps") or [])),
         "team_plan": _plan_section(canonical.get("team_plan_context") or {}),
     }
+    if belief_mode:
+        t1["design_beliefs"] = list(belief_view.get("design_beliefs") or [])
     observation_scalars = {k: obs[k] for k in ("sim_time", "phase_profile", "agent_position", "brick_source_available", "capacity_unlock", "resource_status", "site_capacity_summary", "support_deficits") if k in obs}
     nearby = list(obs.get("nearby_agents") or [])
 
@@ -139,7 +161,7 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
         sec = dict(t1)
         sec["known_gaps"] = t1["known_gaps"][:keep_gaps]
         sec["observations"] = {**observation_scalars, "nearby_agents": nearby[:keep_nearby], "projects": built_all[:keep_projects]}
-        sec["executable_actions"] = [curate_affordance(i, a, optional=optional_fields) for i, a in enumerate(legal)]
+        sec["executable_actions"] = [curate_affordance(i, a, optional=optional_fields, extra=extra_fields) for i, a in enumerate(legal)]
         if blocked:
             sec["blocked_actions"] = [curate_blocked(a) for a in blocked]
         if rejection:
@@ -179,10 +201,17 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
     def newest_first(seq):
         return list(reversed(list(seq)))
 
-    lists = [
-        ("held_dik.knowledge", 2, "held_dik", "knowledge", sorted(str(x) for x in (held.get("knowledge") or []))),
-        ("held_dik.information", 2, "held_dik", "information", sorted(str(x) for x in (held.get("information") or []))),
-        ("held_dik.data", 2, "held_dik", "data", sorted(str(x) for x in (held.get("data") or []))),
+    if belief_mode:
+        # beliefs, knowledge first (most integrated), then information, then data; never raw ids + canonical text
+        order = {"knowledge": 0, "information": 1, "data": 2}
+        held_lists = [("held_dik.beliefs", 2, "held_dik", "beliefs", sorted(list(belief_view.get("beliefs") or []), key=lambda b: (order.get(b.get("type"), 3), str(b.get("id")))))]
+    else:
+        held_lists = [
+            ("held_dik.knowledge", 2, "held_dik", "knowledge", sorted(str(x) for x in (held.get("knowledge") or []))),
+            ("held_dik.information", 2, "held_dik", "information", sorted(str(x) for x in (held.get("information") or []))),
+            ("held_dik.data", 2, "held_dik", "data", sorted(str(x) for x in (held.get("data") or []))),
+        ]
+    lists = held_lists + [
         ("communications.artifacts", 2, "communications_and_artifacts", "artifacts", artifacts),
         ("recent_outcomes.blockers", 2, "recent_outcomes", "recent_failed_attempts", newest_first(failed)),
         ("recent_outcomes.actions", 2, "recent_outcomes", "recent_action_outcomes", newest_first(outcomes)),
@@ -202,8 +231,14 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
             sections.setdefault(group, {})[key] = included
         meta_sections[name] = {"tier": tier, "total_items": len(items), "included_items": len(included), "omitted_items": len(items) - len(included)}
 
-    ordered_keys = ["identity", "task", "goals", "observations", "known_gaps", "team_plan", "last_rejection", "blocked_actions", "executable_actions", "held_dik", "communications_and_artifacts", "recent_outcomes"]
+    ordered_keys = ["identity", "task", "goals", "observations", "known_gaps", "team_plan", "last_rejection", "design_beliefs", "blocked_actions", "executable_actions", "held_dik", "communications_and_artifacts", "recent_outcomes"]
     user_body = "{" + ",".join(f"{_dumps(k)}:{_dumps(sections[k])}" for k in ordered_keys if k in sections) + "}"  # top-level order = prominence order; values key-sorted (deterministic)
+    alias_reverse: Dict[str, str] = {}
+    if belief_mode:
+        # every task-package id anywhere in the context (gaps, beliefs, blockers, arguments, provide lists...) -> opaque alias
+        from modules.llm_belief_view import alias_ids
+
+        user_body, alias_reverse = alias_ids(user_body)
     user = "CONTEXT:\n" + user_body + "\n\nChoose exactly one affordance_id from executable_actions and reply with the JSON object only."
     schema = {
         "type": "object",
@@ -218,5 +253,6 @@ def build_prompt(canonical: Dict[str, Any], *, budget_tokens: int, prompt_versio
         "estimator": f"chars/{cpt_used:.3f} ({'session-adaptive' if estimator is not None else 'fixed'}, tokenizer-free, conservative)",
         "estimator_state": estimator.state() if estimator is not None else {"chars_per_token_in_use": 2.8, "adapted": False},
     }
-    return {"system": system, "user": user, "affordance_map": amap, "schema": schema, "metadata": metadata,
+    metadata["ids_aliased"] = len(alias_reverse)
+    return {"system": system, "user": user, "affordance_map": amap, "schema": schema, "metadata": metadata, "alias_reverse": alias_reverse,
             "prompt_hash": hashlib.sha256((system + "\n" + user).encode("utf-8")).hexdigest()[:16]}

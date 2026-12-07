@@ -19,10 +19,14 @@ from modules.action_schema import ExecutableActionType
 from modules.brain_contract import AgentBrainRequest, AgentBrainResponse
 from modules.controller_context import assert_canonical_context_clean
 from modules.ollama_client import OllamaClient, OllamaError, OllamaModelMissingError, OllamaUnavailableError
-from modules.ollama_prompt import build_prompt, estimate_tokens
+from modules.ollama_prompt import PROMPT_VERSION, build_prompt, estimate_tokens
 from modules.resource_guard import GuardCancelled, MAX_RESOURCE_TIMEOUT_RETRIES
 
 IMPLEMENTATION_VERSION = "1"
+
+# ---- seam for tests: how the unattended policy waits between attempts while Ollama is unreachable (simulated time does not advance).
+sleep: Callable[[float], None] = time.sleep
+OUTAGE_BACKOFF_S = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 300.0)  # then 300 s per further attempt, up to outage_wait_max_s in total
 
 # ---- seam for tests and tooling: how a client is made. Production: the real loopback client. Nothing else may create network clients.
 client_factory: Callable[[str, float], Any] = lambda base_url, timeout_s: OllamaClient(base_url=base_url, timeout_s=timeout_s)
@@ -140,12 +144,12 @@ class OllamaPilotAdapter:
         canonical = assert_canonical_context_clean(dict((request.task_context or {}).get("canonical_context") or {}))
         if not canonical:
             raise ControllerFailure("no canonical context in request", {"error": "missing_canonical_context"})
-        built = build_prompt(canonical, budget_tokens=self._budget_tokens(), prompt_version=str(self.settings.get("prompt_version") or "canonical_choice_v2"), estimator=self.estimator)
+        built = build_prompt(canonical, budget_tokens=self._budget_tokens(), prompt_version=str(self.settings.get("prompt_version") or PROMPT_VERSION), estimator=self.estimator)
         amap, schema = built["affordance_map"], built["schema"]
         trace: Dict[str, Any] = {
             "kind": "ollama_decision", "request_id": request.request_id, "agent_id": self.agent_id, "role": self.role, "sim_time": float(request.sim_time),
             "model": self.model, "options": self._options(), "prompt_version": built["metadata"]["prompt_version"], "prompt_hash": built["prompt_hash"],
-            "system_prompt": built["system"], "user_prompt": built["user"], "budget": built["metadata"], "attempts": [], "validation_outcome": None,
+            "system_prompt": built["system"], "user_prompt": built["user"], "id_aliases": dict(built.get("alias_reverse") or {}), "budget": built["metadata"], "attempts": [], "validation_outcome": None,
             "retry_count": 0, "parsed_affordance_id": None, "parsed_action": None, "wall_clock_inference_s": 0.0,
         }
         self.last_trace = trace
@@ -158,6 +162,9 @@ class OllamaPilotAdapter:
         trace["resource_wait_s"] = 0.0
         attempt = -1
         resource_retries = 0
+        unattended = str(self.settings.get("failure_policy") or "") == "unattended"
+        outage_budget_s = float(self.settings.get("outage_wait_max_s") if self.settings.get("outage_wait_max_s") is not None else 3600.0)
+        outage_waited_s, outage_waits = 0.0, 0
         while attempt < max_retries:
             attempt += 1
             if self.cancelled:
@@ -192,6 +199,24 @@ class OllamaPilotAdapter:
                         guard.note_timeout_retry()
                         attempt -= 1  # does not consume the model-retry budget
                         continue
+                if unattended:
+                    # Long unattended runs: Ollama restarting, sleeping or overloaded is waited out (simulated time is frozen meanwhile) instead
+                    # of ending the run. Nothing else answers for the agent; the wait and the eventual outcome are in the trace.
+                    delay = OUTAGE_BACKOFF_S[min(outage_waits, len(OUTAGE_BACKOFF_S) - 1)]
+                    if outage_waited_s + delay <= outage_budget_s:
+                        record["error_class"] = record["error_class"] + "_waited_out"
+                        self._interruptible_sleep(delay)
+                        outage_waited_s += delay
+                        outage_waits += 1
+                        trace["outage_wait_s"] = round(outage_waited_s, 1)
+                        trace["outage_waits"] = outage_waits
+                        if self.cancelled:
+                            trace["validation_outcome"] = "cancelled"
+                            trace["failure_class"] = "cancelled"
+                            raise ControllerFailure("run stopped while waiting for the local model", trace)
+                        attempt -= 1  # an outage does not consume the model-retry budget
+                        continue
+                    record["error_class"] = "outage"
             else:
                 record.update(raw_response=reply["content"], latency_s=reply["latency_s"], token_metadata=reply["token_metadata"], done_reason=reply.get("done_reason"))
                 tm_ = reply["token_metadata"] or {}
@@ -210,7 +235,7 @@ class OllamaPilotAdapter:
                     record["context_window_nearly_full"] = True  # Ollama may truncate beyond num_ctx; raise max_context_tokens or lower the prompt budget
                     trace["context_window_nearly_full"] = True
                 trace["wall_clock_inference_s"] += float(reply["latency_s"])
-                parsed, error = self._validate(reply["content"], amap)
+                parsed, error = self._validate(reply["content"], amap, built.get("alias_reverse") or {})
                 if parsed is not None:
                     aff_id, args, note = parsed
                     aff = amap[aff_id]
@@ -228,6 +253,13 @@ class OllamaPilotAdapter:
         raise ControllerFailure(f"Ollama controller for {self.role} produced no valid choice after {max_retries + 1} attempt(s): {trace['attempts'][-1].get('error')}", trace)
 
     # ------------------------------------------------------------------ helpers
+    def _interruptible_sleep(self, seconds: float) -> None:
+        remaining = float(seconds)
+        while remaining > 0 and not self.cancelled:
+            step = min(1.0, remaining)
+            sleep(step)
+            remaining -= step
+
     @staticmethod
     def _failure_class(trace: Dict[str, Any]) -> str:
         """Why the controller failed, kept distinct: transport (timeout / resource-contention timeout / other), illegal action, malformed output."""
@@ -240,8 +272,9 @@ class OllamaPilotAdapter:
         return "malformed_output"
 
     @staticmethod
-    def _validate(raw: str, amap: Dict[str, Dict[str, Any]]):
-        """-> ((affordance_id, arguments, note), None) or (None, error). The model can only pick an offered affordance and cannot add arguments."""
+    def _validate(raw: str, amap: Dict[str, Dict[str, Any]], alias_reverse: Optional[Dict[str, str]] = None):
+        """-> ((affordance_id, arguments, note), None) or (None, error). The model can only pick an offered affordance and cannot add arguments.
+        Arguments the model copies from an aliased prompt are mapped back to real ids before they are compared with the offered ones."""
         try:
             obj = _parse_json_object(raw)
         except ValueError as exc:
@@ -252,6 +285,10 @@ class OllamaPilotAdapter:
         args = obj.get("arguments") or {}
         if not isinstance(args, dict):
             return None, "arguments_not_an_object"
+        if alias_reverse:
+            from modules.llm_belief_view import dealias
+
+            args = dealias(args, alias_reverse)
         permitted = dict(amap[aff_id].get("action_args") or {})
         for k, v in args.items():
             if k not in permitted or permitted[k] != v:
