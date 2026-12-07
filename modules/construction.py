@@ -1028,23 +1028,39 @@ class ConstructionManager:
             project["correct"] = bool(self.structural_assessment(project)["valid"])
         return project.get("correct", True)
 
-    def assess_validation(self, project_id, held_element_ids):
+    def assess_validation(self, project_id, held_element_ids, belief_variants=None):
         """What one validation observes. Truth (structural validity) is separate from what the validator can ASSESS with the DIK it holds:
-        a violation is observable only for slots whose requirement the validator holds; the others are reported as 'cannot assess'."""
+        a violation is observable only for slots whose requirement the validator holds; the others are reported as 'cannot assess'.
+
+        ``belief_variants`` ({element_id: variant}, modules/dik_error.py) are requirement elements the validator holds a WRONG version of.
+        For a slot judged with a wrong version the validator compares the realized option with what its own beliefs allow, so it can
+        report a violation on a compliant feature or pass a non-compliant one. Without wrong versions (the default) nothing changes."""
         project = self.projects.get(str(project_id or ""))
         held = set(held_element_ids or [])
+        variants = {k: v for k, v in dict(belief_variants or {}).items() if v}
         if not isinstance(project, dict):
             return {"structural_valid": False, "observed_violations": [], "cannot_assess": [], "slots": 0}
         truth = self.structural_assessment(project)
         observed, cannot = [], []
+        judged_violations = set(truth["violations"])  # without wrong versions the verdict is the truth (unchanged behaviour)
         for _step, spec in self.project_slots(project):
             if any(eid in held for eid in spec.requirement_elements):
-                if spec.slot_id in truth["violations"] or spec.slot_id in truth["unspecified"]:
+                entry = (project.get("specification") or {}).get(spec.slot_id)
+                if entry is not None and any(eid in held and variants.get(eid) for eid in spec.requirement_elements):
+                    if entry.get("realized") not in spec.options_consistent_with(held, variants):
+                        observed.append(spec.slot_id)
+                        judged_violations.add(spec.slot_id)
+                    else:
+                        judged_violations.discard(spec.slot_id)
+                elif spec.slot_id in truth["violations"] or spec.slot_id in truth["unspecified"]:
                     observed.append(spec.slot_id)
             else:
                 cannot.append(spec.slot_id)
-        return {"structural_valid": bool(project.get("correct", True)) if not self.has_specification(project) else bool(truth["valid"]),
-                "observed_violations": observed, "cannot_assess": cannot, "slots": len(self.project_slots(project))}
+        structural_valid = bool(project.get("correct", True)) if not self.has_specification(project) else bool(truth["valid"])
+        result = {"structural_valid": structural_valid, "observed_violations": observed, "cannot_assess": cannot, "slots": len(self.project_slots(project))}
+        if variants:
+            result["judged_valid"] = structural_valid if not self.has_specification(project) else not judged_violations
+        return result
 
     def record_validation_observation(self, project_id, *, actor, sim_time, passed, assessment, support_missing=None):
         """The team-visible outcome of a validation attempt (the observation, not the world truth behind it)."""
