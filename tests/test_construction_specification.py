@@ -289,7 +289,10 @@ def test_a_failed_validation_names_observed_violations_and_enables_a_targeted_re
     cm.record_validation_observation(pid, actor="V", sim_time=1.0, passed=False, assessment=cm.assess_validation(pid, {"D_ARCH_AIRLOCK_SIZE"}))
     cm.update()
     offers = [a for a in sim.brain_context_builder.build(sim, agent).action_affordances if a["action_type"] == "repair_or_correct_construction" and a.get("target_id") == pid]
-    assert {a["design_slot"] for a in offers} == {"airlock_opening"} and {a["design_option"] for a in offers} == {"no_opening", "one_brick_opening", "two_brick_opening"}
+    built = cm.projects[pid]["specification"]["airlock_opening"]["realized"]
+    # every option except the one physically there (re-building it would only re-roll the slip; see tests/test_repair_policy.py)
+    assert {a["design_slot"] for a in offers} == {"airlock_opening"}
+    assert {a["design_option"] for a in offers} == {"no_opening", "one_brick_opening", "two_brick_opening"} - {built}
     assert not any(k in a for a in offers for k in ("compliant", "correct"))
 
 

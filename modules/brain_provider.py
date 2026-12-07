@@ -1808,6 +1808,7 @@ class RuleBrain(BrainProvider):
         return control_state
 
     DESIGN_NONSELECTED_PENALTY = 6.0
+    KNOWINGLY_WRONG_PENALTY = 1000.0
 
     @staticmethod
     def _design_policy_inputs(context_packet, is_request):
@@ -1838,10 +1839,16 @@ class RuleBrain(BrainProvider):
         for i, a in enumerate(sorted_affordances):
             if a.get("design_slot"):
                 committed = resolve_design_variant(a, sorted_affordances, held, task_id, seed_key)
-                if committed is not a or self._substitutes_for_unavailable(committed, held, task_id):
-                    key = f"{i}:{a.get('action_type')}"
-                    if key in action_scores:
-                        action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
+                key = f"{i}:{a.get('action_type')}"
+                if key not in action_scores:
+                    continue
+                if committed is a and self._substitutes_for_unavailable(committed, held, task_id):
+                    # Every offered option of this slot is one this agent's DIK rules out. The Procedural Baseline does not knowingly
+                    # build a wrong option (see ``_substitutes_for_unavailable``); a soft penalty let it do so whenever nothing else
+                    # scored higher, e.g. "repairing" a slot it holds as correct into a wrong option. It leaves the slot instead.
+                    action_scores[key] -= self.KNOWINGLY_WRONG_PENALTY
+                elif committed is not a:
+                    action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
 
     @staticmethod
     def _substitutes_for_unavailable(choice, held, task_id) -> bool:

@@ -434,9 +434,13 @@ class BrainContextBuilder:
                 # Localized defects first; when the failed validation could not localize one, the slots nobody could assess are where it may
                 # hide (a read of the team-visible observation, not of world truth). Physical permission to rework is separate from epistemic readiness.
                 candidates = list((feedback or {}).get("observed_violations") or []) or list((feedback or {}).get("cannot_assess") or [])
+                built = project.get("specification") or {}
                 for step, spec in cm.project_slots(project):
                     if bool(step.get("completed")) and (feedback is None or spec.slot_id in candidates):
-                        slots.append((spec.slot_id, spec.label, list(spec.options)))
+                        # A rework names a DIFFERENT option from the one physically there (the built feature is observable, its
+                        # correctness is not); re-building the same option would only re-roll the execution slip.
+                        current = str((built.get(spec.slot_id) or {}).get("realized") or "")
+                        slots.append((spec.slot_id, spec.label, [o for o in spec.options if o != current]))
             elif ready:
                 pending = cm.pending_specification(project_id)
                 if pending is not None:
