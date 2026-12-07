@@ -1286,6 +1286,41 @@ class SimulationState:
         return True
 
 
+    def _code_provenance(self):
+        """Which simulator code produced this run: git commit, branch, uncommitted changes, and a hash of modules/.
+
+        Computed once per run. The modules hash still identifies the code when git is unavailable
+        (for example a copied checkout). Never raises.
+        """
+        cached = getattr(self, "_code_provenance_cache", None)
+        if cached is not None:
+            return cached
+        import hashlib
+        import subprocess
+
+        root = Path(__file__).resolve().parents[1]
+
+        def git(*args):
+            try:
+                out = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=10)
+                return out.stdout.strip() if out.returncode == 0 else None
+            except Exception:
+                return None
+
+        status = git("status", "--porcelain", "--untracked-files=no")
+        digest = hashlib.sha1()
+        for path in sorted((root / "modules").glob("*.py")):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+        prov = {
+            "git_sha": git("rev-parse", "HEAD"),
+            "git_branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "git_dirty": None if status is None else bool(status),
+            "modules_sha1": digest.hexdigest()[:12],
+        }
+        self._code_provenance_cache = prov
+        return prov
+
     def _condition_provenance(self):
         """Hashes of the task package and experimental config files, so a condition can be reconstructed exactly."""
         import hashlib
@@ -1327,6 +1362,7 @@ class SimulationState:
                 for a in self.agents
             },
             "provenance_hashes": self._condition_provenance(),
+            "code_provenance": self._code_provenance(),
         }
 
     def _profile_mode_manifest(self, cfg):
@@ -1346,6 +1382,7 @@ class SimulationState:
         return {
             "experimental_panel": self._experimental_manifest() if getattr(self, "agents", None) else {"run_level_settings": dict(self.experimental_settings)},
             "task_condition": getattr(self, "task_condition", None),
+            "code_provenance": self._code_provenance(),
             "controller_assignments": self.controller_manifest() if getattr(self, "agents", None) else {},
             "configured_brain_backend": self.configured_brain_backend,
             "effective_brain_backend": self.effective_brain_backend,
@@ -1821,6 +1858,7 @@ class SimulationState:
                 "resources_exhausted_time": self.resources_exhausted_time,
                 "phase_at_end": phase.get("name"),
                 "pilots": {a.agent_id: self.get_agent_brain_runtime(a).get("pilot_id") for a in self.agents},
+                "code_provenance": self._code_provenance(),
             },
             "mission": {
                 # The Mars task package defines phase targets (colonists to support) but not the capacity
