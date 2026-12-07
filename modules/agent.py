@@ -11029,6 +11029,7 @@ class Agent:
         except ControllerFailure as failure:
             self._handle_controller_failure(sim_state, failure)
             return False
+        self._llm_consecutive_failures = 0
         self.current_action = self._translate_brain_decision_to_legacy_action(decision, environment, sim_state=sim_state)
         self._note_pilot_episode_translation(sim_state)
         first = (self.current_action[0] if isinstance(self.current_action, list) and self.current_action else self.current_action) or {}
@@ -11049,13 +11050,22 @@ class Agent:
             sim_state.record_controller_trace(trace)
             self._emit_event(sim_state, "controller_decision_cancelled", {"controller_type": self.controller_type_id(), "validation_outcome": trace.get("validation_outcome"), "resource_wait_s": trace.get("resource_wait_s")})
             return
-        policy = str((getattr(self, "controller_spec", None).full_settings() if getattr(self, "controller_spec", None) else {}).get("failure_policy") or "stop_run")
+        full = getattr(self, "controller_spec", None).full_settings() if getattr(self, "controller_spec", None) else {}
+        policy = str(full.get("failure_policy") or "stop_run")
         trace = dict(getattr(failure, "trace", {}) or {})
-        trace.update(kind="ollama_decision", controller_failure=True, failure_policy=policy)
+        self._llm_consecutive_failures = int(getattr(self, "_llm_consecutive_failures", 0) or 0) + 1
+        trace.update(kind="ollama_decision", controller_failure=True, failure_policy=policy, consecutive_failures=self._llm_consecutive_failures)
+        if policy == "unattended":
+            limit = int(full.get("max_consecutive_failures") or 20)
+            halt = trace.get("failure_class") == "outage" or self._llm_consecutive_failures >= limit
+            trace["unattended_outcome"] = ("halt_outage" if trace.get("failure_class") == "outage" else "halt_consecutive_failures") if halt else "idle_one_tick"
+            policy_effective = "stop_run" if halt else "idle_and_log"
+        else:
+            policy_effective = policy
         sim_state.record_controller_trace(trace)
         self._emit_event(sim_state, "controller_failure", {"controller_type": self.controller_type_id(), "message": str(failure), "failure_policy": policy,
                                                             "retry_count": trace.get("retry_count"), "validation_outcome": trace.get("validation_outcome"), "prompt_hash": trace.get("prompt_hash")})
-        if policy == "idle_and_log":
+        if policy_effective == "idle_and_log":
             # Explicit, configured, logged idling of THIS agent for one tick. It is not a strategy substitution by another controller.
             self.current_action = [{"type": "idle", "duration": 1.0, "priority": 1, "decision_action": ExecutableActionType.WAIT.value, "controller_failure_idle": True}]
         else:

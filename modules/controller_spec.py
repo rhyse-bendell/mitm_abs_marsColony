@@ -39,6 +39,10 @@ GENERATIVE_SETTING_FIELDS = (
     "prompt_version",
     "max_retries",  # bounded retries after an unparsable/illegal reply
     "failure_policy",  # what happens when retries are exhausted: "stop_run" (default) | "idle_and_log" (explicit, logged; never another controller)
+    #                    | "unattended" (long runs: wait out Ollama outages with backoff while simulated time is frozen; idle-and-log a bad reply;
+    #                      halt only after outage_wait_max_s of continuous outage or max_consecutive_failures failed decisions in a row)
+    "outage_wait_max_s",  # unattended: longest continuous Ollama outage waited out for one decision before the run halts (default 3600)
+    "max_consecutive_failures",  # unattended: failed decisions in a row (per agent) after which the run halts (default 20)
     "think",  # request model 'thinking' output (default False; no hidden chain-of-thought is requested)
     "warmup",  # load the model before simulated time starts (default True; loads an installed model only, never downloads)
     "keep_alive",  # how long Ollama keeps the model resident between calls (default "30m")
@@ -47,10 +51,10 @@ GENERATIVE_SETTING_FIELDS = (
 
 LOCAL_OLLAMA_DEFAULTS: Dict[str, Any] = {
     "model": None, "base_url": "http://127.0.0.1:11434", "temperature": 0.2, "controller_generation_seed": None, "max_context_tokens": 8192,
-    "max_output_tokens": 400, "prompt_budget_tokens": None, "timeout_s": 120.0, "prompt_version": "canonical_choice_v2", "max_retries": 2,
-    "failure_policy": "stop_run", "think": False, "warmup": True, "keep_alive": "30m", "inference_parameters": {},
+    "max_output_tokens": 400, "prompt_budget_tokens": None, "timeout_s": 120.0, "prompt_version": "canonical_choice_v3", "max_retries": 2,
+    "failure_policy": "stop_run", "outage_wait_max_s": 3600.0, "max_consecutive_failures": 20, "think": False, "warmup": True, "keep_alive": "30m", "inference_parameters": {},
 }
-FAILURE_POLICIES = ("stop_run", "idle_and_log")
+FAILURE_POLICIES = ("stop_run", "idle_and_log", "unattended")
 SAFE_INFERENCE_PARAMETERS = ("top_p", "top_k", "min_p", "repeat_penalty", "repeat_last_n", "presence_penalty", "frequency_penalty", "num_keep", "mirostat", "mirostat_tau", "mirostat_eta", "typical_p")
 
 
@@ -121,6 +125,8 @@ def _validate_local_ollama_settings(settings: Mapping[str, Any]) -> None:
     num("prompt_budget_tokens", 256, 1_048_576, int)
     num("timeout_s", 1.0, 3600.0)
     num("max_retries", 0, 5, int)
+    num("outage_wait_max_s", 0.0, 7 * 24 * 3600.0)
+    num("max_consecutive_failures", 1, 100000, int)
     if settings.get("failure_policy") is not None and settings["failure_policy"] not in FAILURE_POLICIES:
         raise ControllerConfigError(f"failure_policy must be one of {FAILURE_POLICIES}")
     params = settings.get("inference_parameters")
