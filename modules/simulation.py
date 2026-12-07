@@ -1657,6 +1657,9 @@ class SimulationState:
             return  # explicit controller-error terminal state: nothing advances and no other controller takes over
         if self.inference_closed:
             return  # stopped run: nothing advances
+        layout = getattr(self.environment.construction, "layout", None)
+        if layout is not None:
+            layout.now = float(self.time)  # sim time stamped on brick place/remove events
         if self._inference_governor is not None:
             self._inference_governor.pump()  # start queued model calls (FIFO) as capacity / pause / memory floor allow; never blocks
         if self.async_inference and self.inference_pending():
@@ -1896,6 +1899,7 @@ class SimulationState:
                 "site_capacity": construction.get_site_capacity_summary(),
                 "materials": construction.materials_summary() if hasattr(construction, "materials_summary") else None,
                 "pending_material_needs": {pid: p.get("material_need") for pid, p in sorted(construction.projects.items()) if isinstance(p, dict) and p.get("material_need")},
+                "build_space": self._build_space_measures(),
             },
             "task_condition": getattr(self, "task_condition", None),
             "experimenter_rubric": {
@@ -1910,6 +1914,35 @@ class SimulationState:
                 "agents_final_action_outcomes": {a.agent_id: list(getattr(a, "recent_action_outcomes", [])[-3:]) for a in self.agents},
             },
         }
+
+    def _build_space_measures(self):
+        layout = getattr(self.environment.construction, "layout", None)
+        if layout is None:
+            return None
+        links = layout.links
+        snap = layout.snapshot()
+        return {"sites": layout.space_summary(), "bricks_in_place": len(layout.bricks), "bricks_by_material": snap["brick_count_by_material"],
+                "links": len(links), "link_run_studs": sum(int(l["run_studs"]) for l in links), "link_run_units": sum(int(l["run_units"]) for l in links),
+                "size_clamped_by_space": {pid: p.get("size_clamped_by_space_from") for pid, p in self.environment.construction.projects.items()
+                                          if isinstance(p, dict) and p.get("size_clamped_by_space_from")}}
+
+    def _write_colony_layout(self):
+        """Per run: logs/brick_placements.jsonl (every place/remove with sim time and grid box), measures/colony_layout.json (final
+        footprints, links, bricks) and colony_view.html (a self-contained 3-D viewer with a time slider). See modules/build_space.py."""
+        construction = self.environment.construction
+        layout = getattr(construction, "layout", None)
+        if layout is None:
+            return
+        from modules.colony_viewer import write_viewer
+
+        session = self.logger.output_session
+        with session.build_log_path("brick_placements.jsonl").open("w", encoding="utf-8") as handle:
+            for event in layout.events:
+                handle.write(json.dumps(event) + "\n")
+        snapshot = {**layout.snapshot(construction.projects), "run": {"session_folder": str(session.session_folder), "sim_time": float(self.time), "seed": getattr(self, "seed", None)}}
+        with session.build_measure_path("colony_layout.json").open("w", encoding="utf-8") as handle:
+            json.dump(snapshot, handle, indent=1, default=str)
+        write_viewer(snapshot, layout.events, session.session_folder / "colony_view.html", title=str(session.session_folder.name))
 
     def configure_resources(self, mode="conservative", max_concurrent=None, memory_floor_mb=None):
         """Resource mode for local-model runs (set before Start). Only 'custom' honours explicit values; no hardware capacity is inferred."""
@@ -2021,6 +2054,10 @@ class SimulationState:
             self.logger.output_session.write_final_measures(self._final_measures())
         except Exception as exc:  # never let artifact writing break shutdown
             self.logger.log_event(self.time, "final_measures_write_failed", {"error": repr(exc)})
+        try:
+            self._write_colony_layout()
+        except Exception as exc:
+            self.logger.log_event(self.time, "colony_layout_write_failed", {"error": repr(exc)})
         self.logger.update_session_manifest(
             extra_metadata={
                 **self._backend_settings_for_manifest(),

@@ -7,7 +7,7 @@ Two design files define the pilot's cells. Both run with the existing batch scri
 | `config/experimental/designs/pilot_v1_procedural.json` | sharing low / high / mixed x bricks scarce / abundant (6) | all Procedural |
 | `config/experimental/designs/pilot_v1_llm.json` | sharing low / high, bricks abundant (2) | all local Ollama, `qwen3.5:9b` |
 
-- **Sharing** sets DIK push, DIK request and externalization together: low 0.2, high 0.8, mixed Architect 0.2 / Engineer 0.5 / Botanist 0.8 (same mean as neutral).
+- **Sharing** sets DIK push, DIK request and externalization together: low 0.35, high 0.8, mixed Architect 0.35 / Engineer 0.5 / Botanist 0.8 (mean 0.55). Low was 0.2 until Dec 7, 2026; at 0.2 scarce-brick teams barely built, so it was raised to 0.35. Do not pool runs from the two settings.
 - **Scarce** is the task package default. **Abundant** doubles every pile: structural bricks to 200 + 200 and every typed material x2.
 - The LLM file names a model tag. Change it to the tag installed on the machine that runs it.
 
