@@ -17,6 +17,8 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+_CODE_PROVENANCE_CACHE = None  # see SimulationState._code_provenance
 from modules.agent import Agent
 from modules.inference_governor import resolve_resource_settings
 from modules.team_plan_lifecycle import PlanProcessTracker, load_team_plan_policy
@@ -1296,9 +1298,9 @@ class SimulationState:
         Computed once per run. The modules hash still identifies the code when git is unavailable
         (for example a copied checkout). Never raises.
         """
-        cached = getattr(self, "_code_provenance_cache", None)
-        if cached is not None:
-            return cached
+        global _CODE_PROVENANCE_CACHE
+        if _CODE_PROVENANCE_CACHE is not None:  # the code does not change within a process
+            return dict(_CODE_PROVENANCE_CACHE)
         import hashlib
         import subprocess
 
@@ -1322,7 +1324,7 @@ class SimulationState:
             "git_dirty": None if status is None else bool(status),
             "modules_sha1": digest.hexdigest()[:12],
         }
-        self._code_provenance_cache = prov
+        _CODE_PROVENANCE_CACHE = dict(prov)
         return prov
 
     def _condition_provenance(self):

@@ -35,10 +35,26 @@ class OutputSessionManager:
         self.project_root = Path(project_root) if project_root else Path(__file__).resolve().parents[1]
         self.outputs_root, self.outputs_root_source = resolve_outputs_root(self.project_root, outputs_root)
         self.session_folder = self.outputs_root / f"{self.sanitized_prefix}_{self.timestamp}"
+        if timestamp is None:
+            # Folder names have one-second resolution, so two runs started in the same second (parallel workers, test processes)
+            # used to share one folder and overwrite each other's manifest and logs. Claim the folder atomically; on a clash add a suffix.
+            self.session_folder = self._claim_unique_folder(self.session_folder)
 
         self.logs_dir = self.session_folder / "logs"
         self.measures_dir = self.session_folder / "measures"
         self.snapshots_dir = self.session_folder / "snapshots"
+
+    @staticmethod
+    def _claim_unique_folder(base):
+        base.parent.mkdir(parents=True, exist_ok=True)
+        candidate, n = base, 1
+        while True:
+            try:
+                candidate.mkdir(exist_ok=False)
+                return candidate
+            except FileExistsError:
+                n += 1
+                candidate = base.with_name(f"{base.name}_{n}")
 
     @staticmethod
     def _sanitize_prefix(experiment_name):

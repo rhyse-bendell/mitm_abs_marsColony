@@ -46,3 +46,19 @@ def test_code_provenance_recorded():
     prov = SimulationState._code_provenance(object.__new__(SimulationState))
     assert set(prov) == {"git_sha", "git_branch", "git_dirty", "modules_sha1"}
     assert prov["modules_sha1"] and len(prov["modules_sha1"]) == 12
+
+
+def test_sessions_started_in_the_same_second_get_separate_folders(tmp_path):
+    from modules.logging_tools import OutputSessionManager
+
+    a = OutputSessionManager("same", project_root=tmp_path, outputs_root=tmp_path / "out")
+    b = OutputSessionManager("same", project_root=tmp_path, outputs_root=tmp_path / "out")
+    assert a.session_folder != b.session_folder
+    assert a.session_folder.is_dir() and b.session_folder.is_dir()
+
+
+def test_an_explicit_timestamp_keeps_its_exact_folder(tmp_path):
+    from modules.logging_tools import OutputSessionManager
+
+    s = OutputSessionManager("dt", timestamp="20260101_000000", project_root=tmp_path, outputs_root=tmp_path / "out")
+    assert s.session_folder.name == "dt_20260101_000000"
