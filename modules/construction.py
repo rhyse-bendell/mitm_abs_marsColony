@@ -986,6 +986,10 @@ class ConstructionManager:
             return ["design_slot_not_available"]
         if str(option or "") not in spec.options:
             return ["design_option_not_offered"]
+        if for_repair and str(option or "") == str(((project.get("specification") or {}).get(spec.slot_id) or {}).get("realized") or ""):
+            # Reworking a slot to the option that is already physically there changes nothing but re-rolls the execution slip.
+            # The built feature is observable (what was built, not whether it is right), so this is not a repair.
+            return ["repair_option_unchanged"]
         return []
 
     def realize_specification(self, project_id, *, slot_id, intended, realized, slipped, fidelity, actor=None, sim_time=None, episode=None, repair=False):

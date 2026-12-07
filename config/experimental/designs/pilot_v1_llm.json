@@ -1,0 +1,130 @@
+{
+  "L_low_abundant": {
+    "description": "Sharing low x bricks abundant; all roles local LLM",
+    "factor": "sharing=low|bricks=abundant|controller=llm",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.2,
+      "dik_request_propensity": 0.2,
+      "externalization_propensity": 0.2
+    },
+    "level": 0.2,
+    "task_condition": {
+      "materials": {
+        "stock": {
+          "pile_a": {
+            "food_line": 16,
+            "foundation": 60,
+            "glass": 64,
+            "soil_dirt": 20,
+            "soil_grass": 60,
+            "vip_floor": 84,
+            "water_body": 76,
+            "water_line": 32
+          },
+          "pile_c": {
+            "foundation": 16,
+            "glass": 60,
+            "soil_dirt": 40,
+            "soil_grass": 56,
+            "water_body": 44,
+            "water_line": 16
+          }
+        }
+      },
+      "resources": {
+        "pile_a_quantity": 200,
+        "pile_c_quantity": 200
+      }
+    },
+    "controller_assignments": {
+      "Architect": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      },
+      "Engineer": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      },
+      "Botanist": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      }
+    }
+  },
+  "L_high_abundant": {
+    "description": "Sharing high x bricks abundant; all roles local LLM",
+    "factor": "sharing=high|bricks=abundant|controller=llm",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.8,
+      "dik_request_propensity": 0.8,
+      "externalization_propensity": 0.8
+    },
+    "level": 0.8,
+    "task_condition": {
+      "materials": {
+        "stock": {
+          "pile_a": {
+            "food_line": 16,
+            "foundation": 60,
+            "glass": 64,
+            "soil_dirt": 20,
+            "soil_grass": 60,
+            "vip_floor": 84,
+            "water_body": 76,
+            "water_line": 32
+          },
+          "pile_c": {
+            "foundation": 16,
+            "glass": 60,
+            "soil_dirt": 40,
+            "soil_grass": 56,
+            "water_body": 44,
+            "water_line": 16
+          }
+        }
+      },
+      "resources": {
+        "pile_a_quantity": 200,
+        "pile_c_quantity": 200
+      }
+    },
+    "controller_assignments": {
+      "Architect": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      },
+      "Engineer": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      },
+      "Botanist": {
+        "controller_type": "local_ollama",
+        "settings": {
+          "model": "qwen3.5:9b",
+          "temperature": 0.5,
+          "controller_generation_seed": 301
+        }
+      }
+    }
+  }
+}
