@@ -216,6 +216,8 @@ class ColonyLayout:
                        for sid, p in self.params["sites"].items() if site_ids is None or sid in site_ids}
         self.footprints: Dict[str, dict] = {}
         self.endpoints: Dict[str, List[Tuple[int, int]]] = {}
+        self._ports: Dict[str, List[Tuple[int, int]]] = {}
+        self._spot_cache: Dict[tuple, Optional[Tuple[int, int]]] = {}
         self.links: List[dict] = []
         self.bricks: Dict[str, dict] = {}
         self._by_project: Dict[str, set] = {}
@@ -237,6 +239,13 @@ class ColonyLayout:
         plate = self.plates.get(site_id)
         if plate is None:
             return None
+        key = (site_id, w, d, len(self.footprints))  # footprints are only ever added
+        if key in self._spot_cache:
+            return self._spot_cache[key]
+        self._spot_cache[key] = spot = self._scan(plate, site_id, w, d)
+        return spot
+
+    def _scan(self, plate, site_id, w, d):
         m = 1  # keep one stud of plate around every footprint so connector ports stay on the plate
         for y in range(plate["y"] + m, plate["y"] + plate["d"] - d - m + 1):
             for x in range(plate["x"] + m, plate["x"] + plate["w"] - w - m + 1):
@@ -285,6 +294,9 @@ class ColonyLayout:
         fp = self.footprints.get(str(pid))
         if fp is None:
             return []
+        cached = self._ports.get(str(pid))
+        if cached is not None:
+            return cached  # a footprint never moves, so its ports never change
         x0, y0, w, d = fp["x"], fp["y"], fp["w"], fp["d"]
         ring = [(x, y0 - 1) for x in range(x0, x0 + w)] + [(x0 + w, y) for y in range(y0, y0 + d)]
         ring += [(x, y0 + d) for x in range(x0 + w - 1, x0 - 1, -1)] + [(x0 - 1, y) for y in range(y0 + d - 1, y0 - 1, -1)]
@@ -292,6 +304,7 @@ class ColonyLayout:
         for cell in ring:
             if all(math.hypot(cell[0] - k[0], cell[1] - k[1]) >= gap for k in kept):
                 kept.append(cell)
+        self._ports[str(pid)] = kept
         return kept
 
     def _endpoint(self, pid, toward):
