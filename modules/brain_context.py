@@ -1098,6 +1098,13 @@ class BrainContextBuilder:
             "unresolved_contradictions": [e for e in history_events if "mismatch with construction" in e.lower()],
         }
 
+        if callable(getattr(agent, "controller_type_id", None)) and agent.controller_type_id() == "local_ollama":
+            # Generative controllers see held DIK as the agent's BELIEFS (possibly wrong versions included, never labelled as such) instead of
+            # content-bearing element ids (modules/llm_belief_view.py). Computed only for them, so Procedural runs build exactly the same packet.
+            from modules.llm_belief_view import build_belief_view
+
+            individual_cognitive_state["belief_view"] = build_belief_view(agent, environment, task_model=task_model, affordances=action_affordances)
+
         if hasattr(agent, "plan_assignment_annotation"):
             for _aff in action_affordances:
                 _match = agent.plan_assignment_annotation(_aff.get("action_type"), _aff.get("target_id"))

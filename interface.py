@@ -37,6 +37,7 @@ from modules import data_browser
 OLLAMA_GUI_FIELDS = (  # (settings key, kind) -- blank = leave to the controller default
     ("model", str), ("temperature", float), ("controller_generation_seed", int), ("max_output_tokens", int), ("max_context_tokens", int),
     ("prompt_budget_tokens", int), ("timeout_s", float), ("prompt_version", str), ("max_retries", int), ("failure_policy", str),
+    ("outage_wait_max_s", float), ("max_consecutive_failures", int),
 )
 
 

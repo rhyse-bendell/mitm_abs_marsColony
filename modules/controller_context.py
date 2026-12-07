@@ -2,7 +2,7 @@
 
 `build_canonical_context(packet, ...)` projects the middleware's BrainContextPacket onto an explicit whitelist of LEGITIMATE agent state:
 identity, goals, observations, held DIK, known gaps, received communications/artifacts, the agent's known/adopted team-plan context,
-recent outcomes/blockers (including the most recent rejected action) and the action candidates, split into `executable_actions` (currently
+recent outcomes/blockers (including the most recent rejected action), for generative controllers the agent's ``belief_view`` (modules/llm_belief_view.py), and the action candidates, split into `executable_actions` (currently
 selectable) and `blocked_actions` (visible for reasoning, with blocker reasons, never selectable).
 
 Excluded by construction (never copied): hidden world truth (e.g. construction correctness), other agents' private DIK, the Environment
@@ -91,6 +91,7 @@ def build_canonical_context(packet, *, agent_id: str, role: str, controller_type
             **({"variants": dict(cog.get("belief_variants"))} if cog.get("belief_variants") else {}),
         },
         "known_gaps": list(cog.get("known_gaps") or []),
+        **({"belief_view": cog["belief_view"]} if cog.get("belief_view") else {}),
         "communications_and_artifacts": {
             "externalized_artifacts": list(team.get("externalized_artifacts") or []),
             "recent_shared_updates": list(team.get("recent_shared_updates") or []),
