@@ -37,6 +37,7 @@ from modules.action_schema import (
     InternalEventType,
     LEGACY_COMMUNICATION_TYPE_MAP,
     decision_action_args,
+    parse_cart_load,
     validate_brain_decision,
 )
 from modules.brain_contract import (
@@ -489,6 +490,19 @@ class Agent:
         self.experimental_profile = {}
         self.dik_ledger = {}  # element id -> acquisition / reinforcement / forgetting bookkeeping (data + information)
         self._memory_rng_cache = None
+        # DIK errors (modules/dik_error.py): run-level rates, all 0 by default. dik_belief_variants holds ONLY the held elements this
+        # agent holds a wrong version of (element id or normalized rule id -> variant); dik_belief_contested the held elements whose
+        # version it has reason to doubt and is re-verifying. Both stay empty while every rate is 0.
+        from modules.dik_error import disabled_condition
+
+        self.dik_error_condition = disabled_condition()
+        self.dik_belief_variants = {}
+        self.dik_belief_contested = {}
+        self.dik_error_metrics = {}
+        self._dik_error_rng_cache = None
+        self._last_belief_check_time = 0.0
+        self._validation_feedback_seen = {}
+        self._belief_verified_at = {}
         self.last_memory_update_time = 0.0
         self.outstanding_dik_requests = {}  # requested element id -> request time (for request-success bookkeeping)
         self.received_dik_from = {}  # teammate name -> count of DIK elements they provided to this agent
@@ -696,7 +710,7 @@ class Agent:
                 entry["reacquired_count"] += 1
                 self.experimental_metrics["dik_reacquired"] += 1
                 self._emit_event(sim_state, "dik_reacquired", {"element_id": eid, "kind": kind})
-            if eid in self.outstanding_dik_requests:
+            if eid in self.outstanding_dik_requests and eid not in self.dik_belief_contested:
                 asked_at = self.outstanding_dik_requests.pop(eid)
                 self.experimental_metrics["request_successes"] += 1
                 self._emit_event(sim_state, "dik_request_gap_resolved", {"element_id": eid, "kind": kind, "requested_at": asked_at, "mode": self.dik_ledger[eid].get("mode"), "source": self.dik_ledger[eid].get("source")})
@@ -746,6 +760,8 @@ class Agent:
                 is_held = f"rule:{normalize_rule_token(ident)}" in held_rules
             else:
                 continue
+            if is_held and (normalize_rule_token(ident) if kind in {"rule", "missing_expected_rule"} else ident) in self.dik_belief_contested:
+                is_held = False  # a doubted element stays a gap until it is verified
             if is_held:
                 resolved.append(token)
         for token in resolved:
@@ -801,6 +817,7 @@ class Agent:
         if now - self.last_memory_update_time < interval:
             return
         self.last_memory_update_time = now
+        self._update_dik_corruption(sim_state, now, interval)  # inert (no draws) while every DIK error rate is 0
         reliability = max(0.0, min(1.0, float(self.memory_reliability)))
         if reliability >= 1.0:
             return
@@ -815,6 +832,7 @@ class Agent:
                 continue
             kind, obj = held[eid]
             self.mental_model[kind].discard(obj)
+            self._drop_belief_state(eid)
             entry["forgotten_at"] = now
             entry["forgotten_count"] += 1
             self.experimental_metrics["dik_forgotten"] += 1
@@ -843,6 +861,343 @@ class Agent:
                     exhaustion["exhausted"] = False
                     exhaustion["exhausted_for_acquisition"] = False
                     exhaustion["exhausted_content_signature"] = None
+
+    # ---- DIK errors: wrong versions, the routes that create them, detection and repair (modules/dik_error.py) ----
+    BELIEF_REVERIFY_AFTER_S = 120.0  # an element just verified is not doubted again for this long by a standing slot contradiction
+    def _dik_errors_active(self):
+        """True when a DIK error rate is non-zero for this run or this agent still holds/doubts a wrong version. While False none of the
+        error machinery runs and nothing draws from the error stream, so the default run is unchanged."""
+        return bool(self.dik_error_condition.get("enabled")) or bool(self.dik_belief_variants) or bool(self.dik_belief_contested)
+
+    def _dik_error_random(self):
+        if self._dik_error_rng_cache is None:
+            self._dik_error_rng_cache = random.Random(f"{self.run_seed}:{self.agent_id}:dik_error") if self.run_seed is not None else random.Random()
+        return self._dik_error_rng_cache
+
+    def _dik_error_draw(self, key):
+        rate = float(self.dik_error_condition.get(key, 0.0) or 0.0)
+        return rate > 0.0 and self._dik_error_random().random() < rate
+
+    def _dik_count(self, name, n=1):
+        self.dik_error_metrics[name] = int(self.dik_error_metrics.get(name, 0)) + int(n)
+
+    def _spec_slots(self):
+        cache = getattr(self, "_spec_slot_cache", None)
+        if cache is None:
+            from pathlib import Path
+            from modules.construction_spec import load_construction_specs
+
+            task_id = getattr(getattr(self, "task_model", None), "task_id", None) or "mars_colony"
+            cache = load_construction_specs(Path(__file__).resolve().parents[1] / "config" / "tasks" / str(task_id))
+            self._spec_slot_cache = cache
+        return cache
+
+    def _held_element_kind(self, eid):
+        if any(d.id == eid for d in self.mental_model["data"]):
+            return "data"
+        if any(i.id == eid for i in self.mental_model["information"]):
+            return "information"
+        if any(normalize_rule_token(r) == eid for r in self.mental_model["knowledge"].rules):
+            return "rule"
+        return None
+
+    def _element_owner_role(self, eid):
+        element = (getattr(getattr(self, "task_model", None), "dik_elements", {}) or {}).get(eid)
+        return str(getattr(element, "role_scope", "") or "").lower()
+
+    @staticmethod
+    def _agent_role_by_name(sim_state, name):
+        for other in getattr(sim_state, "agents", None) or []:
+            if getattr(other, "name", None) == name:
+                return str(getattr(other, "role", "") or "").lower()
+        return ""
+
+    def _log_dik_error(self, eid, variant, route, sim_state, *, via, source=None, kind=None, detail=None):
+        from modules.dik_error import slots_stated_by
+
+        self._dik_count(f"errors_{route}")
+        payload = {"element_id": eid, "kind": kind or self._held_element_kind(eid), "route": route, "via": via, "from": source, "variant": int(variant),
+                   "affects_slots": slots_stated_by(self._spec_slots(), eid)}
+        payload.update(detail or {})
+        self._emit_event(sim_state, "dik_error_introduced", payload)
+
+    def _encode_dik_version(self, eid, delivered, sim_state, *, via, source=None, source_role=None, newly_acquired, transmission_error=False):
+        """Encode one element arriving through ``via`` ('source' = a brief, 'artifact' = a team artifact, 'communication' = a message).
+
+        ``delivered`` is the version that arrived (0 = correct). A new element can be encoded wrongly (misread / encoding error). For an
+        element already held, a different version is a detected CONFLICT: the agent adopts the incoming version when it comes from an
+        authoritative place (re-reading the element's own source, or a teammate whose role owns the element); otherwise it keeps its
+        version, marks it contested and goes to verify it. Draws happen only for new or contested elements."""
+        from modules.dik_error import new_wrong_variant
+
+        delivered = int(delivered or 0)
+        encoded, route = delivered, None
+        if delivered:
+            route = "transmission_error" if transmission_error else {"communication": "received_wrong_version", "artifact": "artifact_wrong_version"}.get(via, "source_misread")
+        if newly_acquired or eid in self.dik_belief_contested:
+            if self._dik_error_draw("encoding_error_rate" if via == "communication" else "source_misread_rate"):
+                encoded = new_wrong_variant(self._dik_error_random(), delivered)
+                route = "encoding_error" if via == "communication" else "source_misread"
+        held = int(self.dik_belief_variants.get(eid, 0) or 0)
+        detail = {"delivered_variant": delivered}
+        if newly_acquired:
+            if encoded:
+                self.dik_belief_variants[eid] = encoded
+                self._log_dik_error(eid, encoded, route, sim_state, via=via, source=source, detail=detail)
+            else:
+                self.dik_belief_variants.pop(eid, None)
+            return
+        if encoded == held:
+            if eid in self.dik_belief_contested:
+                self._resolve_belief_contest(eid, sim_state, outcome="corroborated", via=via, source=source)
+            return
+        owner = self._element_owner_role(eid)
+        authoritative = via == "source" or bool(source_role and owner and source_role == owner)
+        if not authoritative and eid in self.dik_belief_contested:
+            return  # already doubted and being verified; a further non-authoritative disagreement adds nothing new
+        self._dik_count("conflicts_detected")
+        self._emit_event(sim_state, "dik_belief_conflict_detected", {"element_id": eid, "kind": self._held_element_kind(eid), "via": via, "from": source,
+                                                                     "held_variant": held, "incoming_variant": encoded, "held_correct": not held, "incoming_correct": not encoded})
+        if not authoritative:
+            self._contest_belief(eid, "conflicting_version_received", sim_state, detail={"via": via, "from": source})
+            return
+        if encoded:
+            self._log_dik_error(eid, encoded, route, sim_state, via=via, source=source, detail=detail)
+        self._revise_belief(eid, held, encoded, sim_state, via=via, source=source)
+
+    def _revise_belief(self, eid, previous, new, sim_state, *, via, source=None):
+        if new:
+            self.dik_belief_variants[eid] = int(new)
+        else:
+            self.dik_belief_variants.pop(eid, None)
+        outcome = "repaired" if previous and not new else ("corrupted" if new and not previous else "changed_wrong_version")
+        self._dik_count(f"revisions_{outcome}")
+        self._emit_event(sim_state, "dik_belief_revised", {"element_id": eid, "kind": self._held_element_kind(eid), "via": via, "from": source,
+                                                           "previous_variant": int(previous or 0), "new_variant": int(new or 0), "outcome": outcome})
+        self.last_dik_change_time = float(getattr(sim_state, "time", getattr(self, "current_time", 0.0)) or 0.0)
+        if eid in self.dik_belief_contested:
+            self._resolve_belief_contest(eid, sim_state, outcome="revised", via=via, source=source)
+
+    def _belief_gap_token(self, eid):
+        kind = self._held_element_kind(eid)
+        return f"{kind}:{eid}" if kind else None
+
+    def _contest_belief(self, eid, reason, sim_state, detail=None):
+        """Doubt a held element: re-open its source for re-reading and treat it as a gap the agent can ask about. Nothing is changed in
+        the belief itself until a re-read or an authoritative teammate's version arrives."""
+        if eid in self.dik_belief_contested or self._held_element_kind(eid) is None:
+            return
+        now = float(getattr(sim_state, "time", getattr(self, "current_time", 0.0)) or 0.0)
+        verified_at = self._belief_verified_at.get(eid)
+        if reason != "conflicting_version_received" and verified_at is not None and now - verified_at < self.BELIEF_REVERIFY_AFTER_S:
+            return  # just checked this one; a standing contradiction points at the slot's other, unverified elements
+        self.dik_belief_contested[eid] = {"since": now, "reason": reason}
+        self._dik_count(f"contested_{reason}")
+        self._emit_event(sim_state, "dik_belief_contested", {"element_id": eid, "kind": self._held_element_kind(eid), "reason": reason,
+                                                             "held_correct": not self.dik_belief_variants.get(eid), **dict(detail or {})})
+        route = self._belief_verification_route(eid)
+        self.dik_belief_contested[eid]["route"] = route
+        if route == "reread":
+            self._reopen_sources_for_forgotten(eid)  # the source becomes informative to re-inspect again
+        # "rederive" is checked every memory interval (_reverify_by_derivation)
+        token = self._belief_gap_token(eid)
+        if token:
+            self.known_gaps.add(token)  # a recognized gap the Pilot can act on (re-inspect or request; requests are routed by role ownership)
+
+    def _belief_verification_route(self, eid):
+        """How this agent can check a doubted element itself: re-read a source it may inspect, re-derive it from inputs it holds, or
+        else ask a teammate (the request is routed by role ownership)."""
+        tm = getattr(self, "task_model", None)
+        env = getattr(self, "_env_ref", None)
+        env_map = getattr(env, "source_packet_name_map", None) or {}
+        for row in getattr(tm, "source_contents", []) or []:
+            if getattr(row, "element_id", None) == eid and env is not None:
+                packet = env_map.get(row.source_id, row.source_id)
+                if not self.source_access_blocker(packet, env):
+                    return "reread"
+        if self._derivation_inputs_for(eid) is not None:
+            return "rederive"
+        return "ask"
+
+    def _derivation_inputs_for(self, eid):
+        tm = getattr(self, "task_model", None)
+        for derivation in (getattr(tm, "derivations", {}) or {}).values():
+            if getattr(derivation, "output_element_id", None) == eid and getattr(derivation, "enabled", True):
+                return list(derivation.required_inputs)
+        for rule, inputs in (self.mental_model["knowledge"].built_from or {}).items():
+            if normalize_rule_token(rule) == eid and inputs and not str(rule).startswith(("K_", "R_")):
+                return list(inputs)  # legacy tag-inferred rule: its own recorded inputs
+        return None
+
+    def _reverify_by_derivation(self, sim_state):
+        """A doubted derived element whose inputs are all held and none held wrongly or doubted is re-derived correctly; with a wrong
+        input it is re-derived wrongly again (and stays doubted until that input is fixed)."""
+        data_ids, info_ids, rule_ids = self._held_dik_ids()
+        held = set(data_ids) | set(info_ids) | set(rule_ids)
+        for eid in sorted(self.dik_belief_contested):
+            if self.dik_belief_contested[eid].get("route") != "rederive":
+                continue
+            inputs = [normalize_rule_token(i) if str(i).startswith(("K_", "R_", "rule:")) else str(i) for i in (self._derivation_inputs_for(eid) or [])]
+            if not inputs or not set(inputs) <= held or any(i in self.dik_belief_contested for i in inputs):
+                continue
+            wrong = sorted(i for i in inputs if self.dik_belief_variants.get(i))
+            new = int(self.dik_belief_variants[wrong[0]]) if wrong else 0
+            previous = int(self.dik_belief_variants.get(eid, 0) or 0)
+            if new == previous:
+                self._resolve_belief_contest(eid, sim_state, outcome="corroborated", via="rederivation", source=self.name)
+            else:
+                self._revise_belief(eid, previous, new, sim_state, via="rederivation", source=self.name)
+
+    def _resolve_belief_contest(self, eid, sim_state, *, outcome, via=None, source=None):
+        record = self.dik_belief_contested.pop(eid, None)
+        if record is None:
+            return
+        self._belief_verified_at[eid] = float(getattr(sim_state, "time", getattr(self, "current_time", 0.0)) or 0.0)
+        token = self._belief_gap_token(eid)
+        if token:
+            self.known_gaps.discard(token)
+        now = float(getattr(sim_state, "time", getattr(self, "current_time", 0.0)) or 0.0)
+        self._dik_count(f"contests_{outcome}")
+        self._emit_event(sim_state, "dik_belief_contest_resolved", {"element_id": eid, "outcome": outcome, "via": via, "from": source, "reason": record["reason"],
+                                                                    "open_s": round(now - float(record["since"]), 1), "held_correct": not self.dik_belief_variants.get(eid)})
+
+    def _drop_belief_state(self, eid):
+        """A forgotten element takes its version and any doubt about it with it (a later re-acquisition is encoded afresh)."""
+        self.dik_belief_variants.pop(eid, None)
+        if self.dik_belief_contested.pop(eid, None) is not None:
+            for kind in ("data", "information", "rule"):
+                self.known_gaps.discard(f"{kind}:{eid}")
+
+    def _inherit_wrong_inputs(self, output_id, input_ids, sim_state, *, via="derivation"):
+        """An element derived from an input the agent holds wrongly is itself wrong (faulty inference from a wrong premise)."""
+        if not self.dik_belief_variants:
+            return
+        wrong = sorted({normalize_rule_token(i) if str(i).startswith(("K_", "R_", "rule:")) else str(i) for i in (input_ids or [])} & set(self.dik_belief_variants))
+        if not wrong:
+            return
+        oid = normalize_rule_token(output_id) if str(output_id).startswith(("K_", "R_", "rule:")) else str(output_id)
+        variant = int(self.dik_belief_variants[wrong[0]])
+        self.dik_belief_variants[oid] = variant
+        self._log_dik_error(oid, variant, "derived_from_wrong_input", sim_state, via=via, source=self.name, detail={"wrong_inputs": wrong})
+
+    def _stamp_transmitted_versions(self, msg, sim_state):
+        """The versions a DIK message (TDP/TIP/TKP) actually delivers: the sender's own version of each element, or, with the
+        transmission error rate, a wrong version of one it holds correctly. Returns the message unchanged when nothing is wrong."""
+        from modules.dik_error import new_wrong_variant
+
+        mtype = LEGACY_COMMUNICATION_TYPE_MAP.get(msg.get("type"), msg.get("type"))
+        if mtype not in {"TDP", "TIP", "TKP"}:
+            return msg
+        ids = [normalize_rule_token(c) for c in msg.get("content") or []] if mtype == "TKP" else [getattr(c, "id", None) for c in msg.get("content") or []]
+        variants, errors = {}, []
+        for eid in ids:
+            if eid is None:
+                continue
+            v = int(self.dik_belief_variants.get(eid, 0) or 0)
+            if not v and self._dik_error_draw("transmission_error_rate"):
+                v = new_wrong_variant(self._dik_error_random(), 0)
+                errors.append(eid)
+            if v:
+                variants[eid] = v
+        if not variants:
+            return msg
+        out = {**msg, "variants": variants}
+        if errors:
+            out["transmission_errors"] = errors
+        return out
+
+    def _stamp_artifact_versions(self, artifact, element_ids, sim_state):
+        """Externalizing writes the author's own version on the artifact; with the transmission error rate the author writes a wrong
+        version of one it holds correctly."""
+        from modules.dik_error import new_wrong_variant
+
+        if artifact is None or not self._dik_errors_active():
+            return
+        stamped = dict(getattr(artifact, "carried_variants", None) or {})
+        for eid in element_ids or []:
+            eid = str(eid)
+            v = int(self.dik_belief_variants.get(eid, 0) or 0)
+            if not v and self._dik_error_draw("transmission_error_rate"):
+                v = new_wrong_variant(self._dik_error_random(), 0)
+                self._log_dik_error(eid, v, "transmission_error", sim_state, via="artifact_write", source=self.name, detail={"artifact_id": getattr(artifact, "artifact_id", None)})
+            if v:
+                stamped[eid] = v
+            else:
+                stamped.pop(eid, None)
+        artifact.carried_variants = stamped
+
+    def _update_dik_corruption(self, sim_state, now, interval):
+        """Seeded corruption of correctly held elements while they sit in memory, then the periodic detection checks."""
+        from modules.dik_error import new_wrong_variant, per_interval_probability
+
+        if not self._dik_errors_active():
+            return
+        p = per_interval_probability(self.dik_error_condition.get("memory_corruption_rate_per_min", 0.0), interval)
+        if p > 0.0:
+            rng = self._dik_error_random()
+            data_ids, info_ids, rule_ids = self._held_dik_ids()
+            for eid in sorted(set(data_ids) | set(info_ids) | set(rule_ids)):
+                if self.dik_belief_variants.get(eid):
+                    continue
+                if rng.random() < p:
+                    variant = new_wrong_variant(rng, 0)
+                    self.dik_belief_variants[eid] = variant
+                    self._log_dik_error(eid, variant, "memory_corruption", sim_state, via="memory")
+        self._check_belief_consistency(sim_state)
+        if self.dik_belief_contested:
+            self._reverify_by_derivation(sim_state)
+
+    def _check_belief_consistency(self, sim_state):
+        """Two ways an agent can notice that a belief may be wrong, from what it can itself see:
+        (a) its own beliefs about one specification slot leave no option standing (they contradict each other);
+        (b) a teammate's validation observation of a built slot disagrees with the agent's own decisive judgment of that slot.
+        Each contests the agent's held requirement elements for that slot (it cannot tell which one is wrong)."""
+        specs = self._spec_slots()
+        if not specs:
+            return
+        data_ids, info_ids, rule_ids = self._held_dik_ids()
+        held = set(data_ids) | set(info_ids) | set(rule_ids)
+        variants = self.dik_belief_variants
+        seen = set()
+        for stype, by_component in sorted(specs.items()):
+            for spec in by_component.values():
+                if (stype, spec.slot_id) in seen:
+                    continue
+                seen.add((stype, spec.slot_id))
+                mine = [e for e in spec.requirement_elements if e in held]
+                if mine and any(variants.get(e) for e in mine) and not spec.options_consistent_with(held, variants):
+                    for e in mine:
+                        self._contest_belief(e, "internal_inconsistency", sim_state, detail={"slot": f"{stype}.{spec.slot_id}"})
+        construction = getattr(getattr(sim_state, "environment", None), "construction", None)
+        if construction is None:
+            return
+        for pid, project in sorted(construction.projects.items()):
+            feedback = project.get("observed_validation_feedback") if isinstance(project, dict) else None
+            if not isinstance(feedback, dict) or feedback.get("validator") == self.name:
+                continue
+            stamp = (feedback.get("validator"), feedback.get("time"))
+            if self._validation_feedback_seen.get(pid) == stamp:
+                continue
+            self._validation_feedback_seen[pid] = stamp
+            realized = project.get("specification") or {}
+            for _step, spec in construction.project_slots(project):
+                entry = realized.get(spec.slot_id)
+                mine = [e for e in spec.requirement_elements if e in held]
+                if entry is None or not mine:
+                    continue
+                consistent = spec.options_consistent_with(held, variants)
+                if not consistent:
+                    continue  # handled by (a)
+                i_see_violation = entry.get("realized") not in consistent
+                i_see_ok = len(consistent) == 1 and not i_see_violation
+                they_see_violation = spec.slot_id in (feedback.get("observed_violations") or [])
+                they_see_ok = not they_see_violation and spec.slot_id not in (feedback.get("cannot_assess") or [])
+                if (i_see_violation and they_see_ok) or (i_see_ok and they_see_violation):
+                    for e in mine:
+                        self._contest_belief(e, "validation_disagreement", sim_state, detail={"project_id": pid, "slot": f"{spec.structure_type}.{spec.slot_id}", "validator": feedback.get("validator")})
+
+    def dik_error_snapshot(self):
+        return {"wrong_versions_held": dict(sorted(self.dik_belief_variants.items())), "contested": sorted(self.dik_belief_contested), "counts": dict(sorted(self.dik_error_metrics.items()))}
 
     def experimental_metrics_snapshot(self):
         retained = [e for e in self.dik_ledger.values() if e["forgotten_at"] is None]
@@ -4617,9 +4972,11 @@ class Agent:
             if info is not None and info not in artifact.carried_information:
                 artifact.carried_information.append(info)
                 carried = f"information:{eid}"
+                self._stamp_artifact_versions(artifact, [info.id], sim_state)
             elif rule is not None and normalize_rule_token(rule) not in artifact.carried_rules:
                 artifact.carried_rules.append(normalize_rule_token(rule))
                 carried = f"rule:{normalize_rule_token(rule)}"
+                self._stamp_artifact_versions(artifact, [normalize_rule_token(rule)], sim_state)
         if pid and getattr(environment, "construction", None) is not None:
             environment.construction.record_project_epistemic_externalization(
                 pid, entry_type=kind, note=f"{kind}: {eid}", references=[eid], actor=self.name, sim_time=sim_state.time,
@@ -4809,10 +5166,17 @@ class Agent:
         """Artifact-mediated acquisition: take the information objects the author externalized that this agent lacks."""
         gained = 0
         _, held_info, _ = self._held_dik_ids()
+        dik_on = self._dik_errors_active() or bool(getattr(artifact, "carried_variants", None))
+        carried_variants = dict(getattr(artifact, "carried_variants", None) or {})
+        author_role = self._agent_role_by_name(sim_state, artifact.author) if dik_on else ""
         for info in list(getattr(artifact, "carried_information", None) or []):
             if getattr(info, "id", None) in held_info:
+                if dik_on:
+                    self._encode_dik_version(info.id, carried_variants.get(info.id, 0), sim_state, via="artifact", source=artifact.author, source_role=author_role, newly_acquired=False)
                 continue
             self.mental_model["information"].add(info)
+            if dik_on:
+                self._encode_dik_version(info.id, carried_variants.get(info.id, 0), sim_state, via="artifact", source=artifact.author, source_role=author_role, newly_acquired=True)
             gained += 1
             self.known_gaps.discard(f"information:{info.id}")
             if self.name not in info.acquired_by:
@@ -4821,9 +5185,14 @@ class Agent:
             self._emit_event(sim_state, "dik_acquired_from_artifact", {"agent": self.name, "information_id": info.id, "artifact_id": artifact.artifact_id, "author": artifact.author})
         held_rules = {normalize_rule_token(r) for r in self.mental_model["knowledge"].rules}
         for rule in list(getattr(artifact, "carried_rules", None) or []):
-            if normalize_rule_token(rule) in held_rules:
+            rid = normalize_rule_token(rule)
+            if rid in held_rules:
+                if dik_on:
+                    self._encode_dik_version(rid, carried_variants.get(rid, 0), sim_state, via="artifact", source=artifact.author, source_role=author_role, newly_acquired=False)
                 continue
             self.mental_model["knowledge"].add_rule(rule, [artifact.artifact_id])
+            if dik_on:
+                self._encode_dik_version(rid, carried_variants.get(rid, 0), sim_state, via="artifact", source=artifact.author, source_role=author_role, newly_acquired=True)
             gained += 1
             self.known_gaps.discard(f"rule:{normalize_rule_token(rule)}")
             self.known_gaps.discard(f"missing_expected_rule:{normalize_rule_token(rule)}")
@@ -4840,6 +5209,7 @@ class Agent:
         if artifact is None:
             return
         artifact.carried_information = self._author_carried_information(sim_state)
+        self._stamp_artifact_versions(artifact, [i.id for i in artifact.carried_information], sim_state)
 
     def _author_carried_information(self, sim_state):
         from modules.support_reasoning import load_support_reasoning, plan_relevant_dik_ids
@@ -4863,6 +5233,7 @@ class Agent:
         added = [i for i in self._author_carried_information(sim_state) if str(getattr(i, "id", i)) not in have]
         if added:
             target.carried_information = sorted([*(getattr(target, "carried_information", None) or []), *added], key=lambda i: str(getattr(i, "id", i)))
+            self._stamp_artifact_versions(target, [str(getattr(i, "id", i)) for i in added], sim_state)
             if self.name not in target.contributors:
                 target.contributors.append(self.name)
         return [str(getattr(i, "id", i)) for i in added]
@@ -5120,6 +5491,8 @@ class Agent:
                         self.mental_model["data"].add(data_obj)
                         produced = True
 
+            if produced and self.dik_belief_variants:
+                self._inherit_wrong_inputs(output_id, sorted(required), sim_state)
             if produced:
                 event = {
                     "time": now,
@@ -5761,7 +6134,12 @@ class Agent:
         hard = self._partition_action_blockers(blockers)["hard_blockers"]
         if hard:
             return None, sorted(set(blockers))
-        project_id, status = construction.start_new_project(decision.target_id, structure_type, author=self.name)
+        start_args = decision_action_args(decision)
+        size_arg = str(start_args.get("size_units") or "").strip()
+        project_id, status = construction.start_new_project(
+            decision.target_id, structure_type, author=self.name,
+            size_units=int(size_arg) if size_arg.isdigit() else None, vip_floor=str(start_args.get("vip_floor") or "").strip().lower() == "true",
+        )
         if status != "created":
             return None, [str(status)]
         setattr(decision, "_committed_project_id", project_id)
@@ -5931,6 +6309,10 @@ class Agent:
         status = str(project.get("status", "") or "")
         if status in {"ready_for_validation", "complete"}:
             return False
+        pending = (project.get("material_need") or {}).get("need") or {}
+        staged_typed = project.get("staged_materials") or {}
+        if any(int(q) > int(staged_typed.get(m, 0) or 0) for m, q in pending.items()):
+            return True  # waiting on a typed material (task package v2)
         required = int(project.get("required_resources", {}).get("bricks", 0) or 0)
         delivered = int(project.get("delivered_resources", {}).get("bricks", 0) or 0)
         if bool(project.get("resource_complete", False)):
@@ -8516,6 +8898,8 @@ class Agent:
             )
             self.mental_model["information"].add(info_obj)
             held_info_ids.add(candidate_id)
+            if self.dik_belief_variants:
+                self._inherit_wrong_inputs(candidate_id, rec.get("evidence_ids", []), sim_state, via="accepted_projection")
             projected["information"].append({"candidate_id": candidate_id, "evidence_ids": list(rec.get("evidence_ids", [])), "provenance": "accepted_dik_projection"})
 
         for bucket_name in ("knowledge", "rules"):
@@ -8540,6 +8924,8 @@ class Agent:
                 evidence_ids = [str(e) for e in rec.get("evidence_ids", []) if str(e).strip()]
                 self.mental_model["knowledge"].add_rule(candidate_id, evidence_ids, inferred_by_agents=[self.name])
                 held_knowledge_ids.add(candidate_id)
+                if self.dik_belief_variants:
+                    self._inherit_wrong_inputs(candidate_id, evidence_ids, sim_state, via="accepted_projection")
                 held_ids.add(candidate_id)
                 held_ids.add(normalized)
                 projected[bucket_name].append({"candidate_id": candidate_id, "evidence_ids": evidence_ids, "provenance": "accepted_dik_projection"})
@@ -11475,7 +11861,12 @@ class Agent:
                 retry_bonus=0.0,
             )
             if success:
-                if d not in self.mental_model["data"]:
+                newly = d not in self.mental_model["data"]
+                if self._dik_errors_active():
+                    if newly:
+                        self.mental_model["data"].add(d)
+                    self._encode_dik_version(d.id, 0, sim_state, via="source", source=source_ref, newly_acquired=newly)
+                if newly:
                     self.mental_model["data"].add(d)
                     d.acquired_by[self.name] = {"mode": "direct", "from": d.source}
                     DIK_LOG.append({
@@ -11506,7 +11897,12 @@ class Agent:
                 retry_bonus=0.0,
             )
             if success:
-                if info not in self.mental_model["information"]:
+                newly = info not in self.mental_model["information"]
+                if self._dik_errors_active():
+                    if newly:
+                        self.mental_model["information"].add(info)
+                    self._encode_dik_version(info.id, 0, sim_state, via="source", source=source_ref, newly_acquired=newly)
+                if newly:
                     self.mental_model["information"].add(info)
                     info.acquired_by[self.name] = {"mode": "direct", "from": info.source}
                     DIK_LOG.append({
@@ -11997,14 +12393,19 @@ class Agent:
         def _build_target(project_id):
             return environment.get_interaction_target_position(project_id, from_position=self.position)
 
-        def _pickup_candidates():
+        def _pickup_candidates(material="bricks"):
             construction = getattr(environment, "construction", None)
             if construction is None:
                 return []
+            if material != "bricks" and hasattr(construction, "material_piles"):
+                holding = set(construction.material_piles(material))
+                return [(pid, tuple(construction.resource_nodes[pid].position)) for pid in sorted(holding)]
             nodes = []
             for pile in construction.resource_nodes.values():
                 if int(getattr(pile, "quantity", 0) or 0) <= 0:
                     continue
+                if hasattr(construction, "pile_accessible") and not construction.pile_accessible(pile.pile_id):
+                    continue  # Bin B is reachable only once the bridge is built
                 nodes.append((pile.pile_id, tuple(pile.position)))
             return nodes
 
@@ -12538,8 +12939,9 @@ class Agent:
                     support_ready = bool(readiness_report.get("support_ready", False))
                     epistemic_ready = bool(readiness_report.get("epistemic_ready", False))
                     data_ids_now, info_ids_now, knowledge_ids_now = self._held_dik_ids()
-                    validation_assessment = environment.construction.assess_validation(project_id, set(data_ids_now) | set(info_ids_now) | set(knowledge_ids_now))
-                    is_valid = bool(validation_assessment["structural_valid"]) and physical_ready and support_ready and has_required_rules and epistemic_ready
+                    validation_assessment = environment.construction.assess_validation(project_id, set(data_ids_now) | set(info_ids_now) | set(knowledge_ids_now), self.dik_belief_variants)
+                    # judged_valid exists only when a wrong version shaped the judgment; otherwise the verdict is the structural truth as before
+                    is_valid = bool(validation_assessment.get("judged_valid", validation_assessment["structural_valid"])) and physical_ready and support_ready and has_required_rules and epistemic_ready
                     environment.construction.mark_validated(
                         project_id,
                         is_valid=bool(is_valid and has_required_rules),
@@ -12558,7 +12960,8 @@ class Agent:
                     )
                     self._emit_event(sim_state, "construction_validation_assessed", {"project_id": project_id, "structurally_valid": bool(validation_assessment["structural_valid"]), "support_ready": support_ready,
                                                                                         "validator_rules_ready": has_required_rules, "epistemic_ready": epistemic_ready, "observed_violations": list(validation_assessment["observed_violations"]),
-                                                                                        "cannot_assess": list(validation_assessment["cannot_assess"]), "passed": bool(is_valid and has_required_rules)})
+                                                                                        "cannot_assess": list(validation_assessment["cannot_assess"]), "passed": bool(is_valid and has_required_rules),
+                                                                                        **({"judged_valid": bool(validation_assessment["judged_valid"])} if "judged_valid" in validation_assessment else {})})
                     self.experimental_metrics["validation_attempts"] += 1
                     if not (is_valid and has_required_rules):
                         self.experimental_metrics["validation_failures"] += 1
@@ -12759,6 +13162,10 @@ class Agent:
                                 _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "specification_required" if not slot_id else errors[0], "project_status": project.get("status")})
                                 continue
                             spec = next(sp for _st, sp in construction.project_slots(project) if sp.slot_id == slot_id)
+                            if hasattr(construction, "missing_materials_for_option") and construction.missing_materials_for_option(project_id, slot_id, str(new_option)):
+                                # the rework's materials must be carried first (typed bricks); no exposure is consumed and nothing changes
+                                _log_mutation_blocked("construction_repair_blocked", {"project_id": project_id, "failure_category": "materials_needed", "slot_id": slot_id, "project_status": project.get("status")})
+                                continue
                             slipped = self._rng.random() > fidelity
                             realized = str(new_option) if not slipped else self._rng.choice(sorted(o for o in spec.options if o != str(new_option)))
                             if construction.repair_specification(project_id, slot_id=slot_id, intended=str(new_option), realized=realized, slipped=slipped, fidelity=fidelity, actor=self.name, sim_time=now_t, episode=episode):
@@ -12889,7 +13296,12 @@ class Agent:
                     held_qty = int(held.get("quantity", 0) or 0)
                     source_id = self.transport_state.get("pickup_source_id")
                     if held_qty > 0 and source_id:
-                        environment.construction.return_to_pile(source_id, held_qty)
+                        held_load = dict(held.get("load") or {str(held.get("resource_type") or "bricks"): held_qty})
+                        for held_material, qty in held_load.items():
+                            if held_material == "bricks" or not hasattr(environment.construction, "return_material_to_pile"):
+                                environment.construction.return_to_pile(source_id, qty)
+                            else:
+                                environment.construction.return_material_to_pile(source_id, held_material, qty)
 
                 def _reset_transport_episode():
                     _release_carried_bricks()
@@ -13087,7 +13499,20 @@ class Agent:
                 required_before = int(project.get("required_resources", {}).get("bricks", 0) or 0)
                 delivered_before = int(project.get("delivered_resources", {}).get("bricks", 0) or 0)
                 status_before = project.get("status", "in_progress")
-                if delivered_before >= required_before and required_before > 0:
+                # Cart model (task package v2): a trip fills a cart with a load and unloads it into the project's site stock. The load is the
+                # Pilot's `load` ("material:units,..."), or one `material` the project waits on, or (no args) the structural bricks it needs.
+                transport_args = dict(action.get("action_args") or {})
+                requested_load = parse_cart_load(transport_args.get("load")) if transport_args.get("load") else None
+                material = "cart" if requested_load else str(transport_args.get("material") or "bricks")
+                if material not in ("bricks", "cart"):
+                    outstanding_fn = getattr(environment.construction, "outstanding_materials", None)
+                    material_satisfied = int(((outstanding_fn(project_id) if callable(outstanding_fn) else {}) or {}).get(material, 0) or 0) <= 0
+                    carrying_now = self.transport_state.get("carrying") or {}
+                    if material_satisfied and str(carrying_now.get("resource_type")) != material:
+                        self._emit_event(sim_state, "construction_transport_blocked", {"agent": self.name, "project_id": project_id, "material": material, "failure_category": "resources_already_satisfied", "decision_action": action.get("decision_action")})
+                        _terminal_transport_abort(project_id=project_id, failure_category="resources_already_satisfied", status_before=status_before, required_before=required_before, delivered_before=delivered_before, publish_project_state=True)
+                        continue
+                if material == "bricks" and required_before > 0 and (delivered_before >= required_before or bool(project.get("resource_complete"))):
                     self._emit_event(
                         sim_state,
                         "construction_transport_blocked",
@@ -13109,7 +13534,8 @@ class Agent:
                     continue
 
                 state = self.transport_state
-                if state.get("bound_project_id") != project_id:
+                bound_key = material if material != "cart" else f"cart:{transport_args.get('load')}"
+                if state.get("bound_project_id") != project_id or str(state.get("bound_material") or "bricks") != bound_key:
                     _release_carried_bricks()
                     state.update(
                         {
@@ -13117,10 +13543,16 @@ class Agent:
                             "carrying": {"resource_type": None, "quantity": 0},
                             "pickup_source_id": None,
                             "bound_project_id": project_id,
+                            "bound_material": bound_key,
                         }
                     )
                 pickup_id = state.get("pickup_source_id")
-                pickup_lookup = dict(_pickup_candidates())
+                if material == "cart":
+                    pickup_lookup = {}
+                    for wanted in requested_load:
+                        pickup_lookup.update(dict(_pickup_candidates(wanted)))
+                else:
+                    pickup_lookup = dict(_pickup_candidates(material))
                 if state.get("stage") == "pickup":
                     if pickup_id not in pickup_lookup:
                         if not pickup_lookup:
@@ -13157,11 +13589,26 @@ class Agent:
                         _set_action_stage(action, "en_route", {"target_id": pickup_id, "target_kind": "pickup"})
                         continue
                     _set_action_stage(action, "arrived", {"target_id": pickup_id, "target_kind": "pickup"})
-                    if not environment.construction.take_from_pile(pickup_id, 1):
-                        # Another agent took the last brick first; the pile is empty, so nothing is carried.
+                    # One trip carries a load: up to carry_capacity units (a cart load; a task-condition factor), never more than the
+                    # project still needs or the pile holds.
+                    cm_ = environment.construction
+                    if material == "cart":
+                        requested = requested_load
+                    elif material == "bricks":
+                        requested = None
+                    else:
+                        requested = {material: int((cm_.outstanding_materials(project_id) or {}).get(material, 0) or 0)}
+                    load = cm_.cart_load(pickup_id, project_id, requested) if hasattr(cm_, "cart_load") else {"bricks": 1}
+                    taken_load = {}
+                    for load_material, qty in load.items():
+                        ok = cm_.take_from_pile(pickup_id, qty) if load_material == "bricks" else cm_.take_material_from_pile(pickup_id, load_material, qty)
+                        if ok:
+                            taken_load[load_material] = qty
+                    if not taken_load:
+                        # Another agent took the last brick first (or the pile holds nothing requested), so nothing is carried.
                         state["pickup_source_id"] = None
                         continue
-                    state["carrying"] = {"resource_type": "bricks", "quantity": 1}
+                    state["carrying"] = {"resource_type": material, "quantity": sum(taken_load.values()), "load": taken_load}
                     state["stage"] = "in_transit"
                     dropoff = _build_target(project_id)
                     if dropoff is not None:
@@ -13186,7 +13633,7 @@ class Agent:
                     continue
                 _set_action_stage(action, "mutation_execution_started", {"project_id": project_id, "target_kind": "dropoff"})
                 carrying = state.get("carrying") or {}
-                if str(carrying.get("resource_type")) != "bricks" or int(carrying.get("quantity", 0) or 0) <= 0:
+                if str(carrying.get("resource_type")) != material or int(carrying.get("quantity", 0) or 0) <= 0:
                     _log_mutation_blocked(
                         "construction_transport_blocked",
                         {
@@ -13200,7 +13647,12 @@ class Agent:
                     continue
 
                 environment.construction.assign_builder(project_id, self.name)
-                delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=1, from_carried=True)
+                carried_load = dict(carrying.get("load") or {material: max(1, int(carrying.get("quantity", 1) or 1))})
+                if hasattr(environment.construction, "unload_cart"):
+                    # the cart is unloaded into the construction zone of the project's site; any project there builds from it
+                    delivered_ok = environment.construction.unload_cart(project.get("site_id"), carried_load)
+                else:
+                    delivered_ok = environment.construction.deliver_resource(project_id, "bricks", quantity=sum(carried_load.values()), from_carried=True)
                 if delivered_ok:
                     self._note_taskwork(project_id, "transport", sim_state=sim_state)
                 if not delivered_ok:
@@ -13218,6 +13670,7 @@ class Agent:
                 state["carrying"] = {"resource_type": None, "quantity": 0}
                 state["stage"] = "pickup"
                 state["pickup_source_id"] = None
+                self._emit_event(sim_state, "construction_cart_unloaded", {"agent": self.name, "project_id": project_id, "site_id": project.get("site_id"), "load": carried_load})
                 self._refresh_construction_provenance(environment, project_id, sim_state=sim_state, event="resource_delivered")
                 sim_state.team_knowledge_manager.upsert_construction_artifact(project, sim_state.time)
                 self._emit_event(sim_state, "construction_artifact_provenance_updated", {"project_id": project_id, "event": "resource_delivered"})
@@ -13565,11 +14018,16 @@ class Agent:
         if record is None or spec is None:
             return
         data_ids, info_ids, knowledge_ids = self._held_dik_ids()
-        informed = requirement_held(spec, set(data_ids) | set(info_ids) | set(knowledge_ids))
+        held = set(data_ids) | set(info_ids) | set(knowledge_ids)
+        informed = requirement_held(spec, held)
+        justified = spec.requirement_justified(held, self.dik_belief_variants)
         base = {"project_id": project.get("id"), "structure_type": project.get("type"), "slot_id": slot_id, "intended": record["intended"], "realized": record["realized"],
                 "slipped": record["slipped"], "fidelity": record["fidelity"], "episode": record["episode"], "repair": bool(repair), "actor_held_requirement": bool(informed),
-                "intended_compliant": spec.is_compliant(record["intended"]), "realized_compliant": spec.is_compliant(record["realized"])}
-        self._emit_event(sim_state, "construction_design_choice_made", {k: base[k] for k in ("project_id", "structure_type", "slot_id", "intended", "actor_held_requirement", "intended_compliant", "repair", "episode")})
+                "actor_requirement_justified": bool(justified), "intended_compliant": spec.is_compliant(record["intended"]), "realized_compliant": spec.is_compliant(record["realized"])}
+        wrong_held = sorted(e for e in spec.requirement_elements if e in held and self.dik_belief_variants.get(e))
+        if wrong_held:  # only when a wrong version was held, so error-free runs log exactly as before
+            base["actor_wrong_versions"] = wrong_held
+        self._emit_event(sim_state, "construction_design_choice_made", {k: base[k] for k in ("project_id", "structure_type", "slot_id", "intended", "actor_held_requirement", "actor_requirement_justified", "intended_compliant", "repair", "episode", "actor_wrong_versions") if k in base})
         self._emit_event(sim_state, "construction_specification_realized", base)
         if record["slipped"]:
             self._emit_event(sim_state, "construction_execution_slip", {k: base[k] for k in ("project_id", "slot_id", "intended", "realized", "fidelity", "episode", "repair", "realized_compliant")})
@@ -14191,6 +14649,8 @@ class Agent:
                         "request_modes": list(msg.get("request_modes", []) or ["exact_rule"]),
                     },
                 )
+            if self._dik_errors_active():
+                msg = self._stamp_transmitted_versions(msg, sim_state)
             outcome = other_agent.receive_message(msg, from_agent=self.name, sim_state=sim_state) or {}
             receiver_dik_changed = receiver_dik_changed or bool(outcome.get("dik_changed"))
             receiver_gap_reduced = receiver_gap_reduced or bool(outcome.get("known_gaps_reduced"))
@@ -14350,8 +14810,24 @@ class Agent:
             fresh = [x for x in content if x not in self.mental_model["data" if mtype == "TDP" else "information"]]
             if fresh:
                 self.received_dik_from[sender] = int(self.received_dik_from.get(sender, 0)) + len(fresh)
+        dik_on = mtype in {"TDP", "TIP", "TKP"} and (self._dik_errors_active() or bool(message.get("variants")))
+        delivered_variants = dict(message.get("variants") or {})
+        transmission_errors = set(message.get("transmission_errors") or [])
+        sender_role = self._agent_role_by_name(sim_state, sender) if dik_on else ""
+
+        def _encode(eid, newly):
+            self._encode_dik_version(eid, delivered_variants.get(eid, 0), sim_state, via="communication", source=sender, source_role=sender_role,
+                                     newly_acquired=newly, transmission_error=eid in transmission_errors)
+
         if mtype == "TDP":
             for d in content:
+                if dik_on:
+                    newly = d not in self.mental_model["data"]
+                    self.mental_model["data"].add(d)
+                    _encode(d.id, newly)
+                    if not newly:
+                        continue
+                    self.mental_model["data"].discard(d)  # re-added below so the ordinary acquisition bookkeeping runs unchanged
                 if d not in self.mental_model["data"]:
                     self.mental_model["data"].add(d)
                     dik_changed = True
@@ -14369,6 +14845,13 @@ class Agent:
 
         elif mtype == "TIP":
             for info in content:
+                if dik_on:
+                    newly = info not in self.mental_model["information"]
+                    self.mental_model["information"].add(info)
+                    _encode(info.id, newly)
+                    if not newly:
+                        continue
+                    self.mental_model["information"].discard(info)
                 if info not in self.mental_model["information"]:
                     self.mental_model["information"].add(info)
                     dik_changed = True
@@ -14386,9 +14869,14 @@ class Agent:
 
         elif mtype == "TKP":
             for rule in content:
+                if dik_on and rule in self.mental_model["knowledge"].rules:
+                    _encode(normalize_rule_token(rule), False)
+                    continue
                 if rule not in self.mental_model["knowledge"].rules:
                     inferred_from = self.theory_of_mind[sender].get("knowledge_ids", [])
                     self.mental_model["knowledge"].add_rule(rule, inferred_from)
+                    if dik_on:
+                        _encode(normalize_rule_token(rule), True)
                     dik_changed = True
                     rid = normalize_rule_token(rule)
                     self.known_gaps.discard(f"rule:{rid}")

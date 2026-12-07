@@ -1,0 +1,182 @@
+{
+  "P_low_scarce": {
+    "description": "Sharing low x bricks scarce; all roles Procedural",
+    "factor": "sharing=low|bricks=scarce",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.2,
+      "dik_request_propensity": 0.2,
+      "externalization_propensity": 0.2
+    },
+    "level": 0.2
+  },
+  "P_low_abundant": {
+    "description": "Sharing low x bricks abundant; all roles Procedural",
+    "factor": "sharing=low|bricks=abundant",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.2,
+      "dik_request_propensity": 0.2,
+      "externalization_propensity": 0.2
+    },
+    "level": 0.2,
+    "task_condition": {
+      "materials": {
+        "stock": {
+          "pile_a": {
+            "food_line": 16,
+            "foundation": 60,
+            "glass": 64,
+            "soil_dirt": 20,
+            "soil_grass": 60,
+            "vip_floor": 84,
+            "water_body": 76,
+            "water_line": 32
+          },
+          "pile_c": {
+            "foundation": 16,
+            "glass": 60,
+            "soil_dirt": 40,
+            "soil_grass": 56,
+            "water_body": 44,
+            "water_line": 16
+          }
+        }
+      },
+      "resources": {
+        "pile_a_quantity": 200,
+        "pile_c_quantity": 200
+      }
+    }
+  },
+  "P_high_scarce": {
+    "description": "Sharing high x bricks scarce; all roles Procedural",
+    "factor": "sharing=high|bricks=scarce",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.8,
+      "dik_request_propensity": 0.8,
+      "externalization_propensity": 0.8
+    },
+    "level": 0.8
+  },
+  "P_high_abundant": {
+    "description": "Sharing high x bricks abundant; all roles Procedural",
+    "factor": "sharing=high|bricks=abundant",
+    "constituent_overrides": {
+      "dik_push_propensity": 0.8,
+      "dik_request_propensity": 0.8,
+      "externalization_propensity": 0.8
+    },
+    "level": 0.8,
+    "task_condition": {
+      "materials": {
+        "stock": {
+          "pile_a": {
+            "food_line": 16,
+            "foundation": 60,
+            "glass": 64,
+            "soil_dirt": 20,
+            "soil_grass": 60,
+            "vip_floor": 84,
+            "water_body": 76,
+            "water_line": 32
+          },
+          "pile_c": {
+            "foundation": 16,
+            "glass": 60,
+            "soil_dirt": 40,
+            "soil_grass": 56,
+            "water_body": 44,
+            "water_line": 16
+          }
+        }
+      },
+      "resources": {
+        "pile_a_quantity": 200,
+        "pile_c_quantity": 200
+      }
+    }
+  },
+  "P_mixed_scarce": {
+    "description": "Sharing mixed x bricks scarce; all roles Procedural",
+    "factor": "sharing=mixed|bricks=scarce",
+    "per_agent": {
+      "Architect": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.2,
+          "dik_request_propensity": 0.2,
+          "externalization_propensity": 0.2
+        }
+      },
+      "Engineer": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.5,
+          "dik_request_propensity": 0.5,
+          "externalization_propensity": 0.5
+        }
+      },
+      "Botanist": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.8,
+          "dik_request_propensity": 0.8,
+          "externalization_propensity": 0.8
+        }
+      }
+    },
+    "level": 0.5
+  },
+  "P_mixed_abundant": {
+    "description": "Sharing mixed x bricks abundant; all roles Procedural",
+    "factor": "sharing=mixed|bricks=abundant",
+    "per_agent": {
+      "Architect": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.2,
+          "dik_request_propensity": 0.2,
+          "externalization_propensity": 0.2
+        }
+      },
+      "Engineer": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.5,
+          "dik_request_propensity": 0.5,
+          "externalization_propensity": 0.5
+        }
+      },
+      "Botanist": {
+        "constituent_overrides": {
+          "dik_push_propensity": 0.8,
+          "dik_request_propensity": 0.8,
+          "externalization_propensity": 0.8
+        }
+      }
+    },
+    "level": 0.5,
+    "task_condition": {
+      "materials": {
+        "stock": {
+          "pile_a": {
+            "food_line": 16,
+            "foundation": 60,
+            "glass": 64,
+            "soil_dirt": 20,
+            "soil_grass": 60,
+            "vip_floor": 84,
+            "water_body": 76,
+            "water_line": 32
+          },
+          "pile_c": {
+            "foundation": 16,
+            "glass": 60,
+            "soil_dirt": 40,
+            "soil_grass": 56,
+            "water_body": 44,
+            "water_line": 16
+          }
+        }
+      },
+      "resources": {
+        "pile_a_quantity": 200,
+        "pile_c_quantity": 200
+      }
+    }
+  }
+}

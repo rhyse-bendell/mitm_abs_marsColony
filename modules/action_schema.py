@@ -111,6 +111,7 @@ class BrainDecision:
                 self.target_id = None
 
 
+MAX_SIZE_UNITS = 64  # sanity bound on size_units; the run's limit is the max_size_units task-condition factor (materials also bound it)
 CONNECT_STRUCTURES_ARG_KEYS: Tuple[str, str, str] = ("connector_project_id", "endpoint_a_id", "endpoint_b_id")
 _LEGACY_CONNECTION_SEPARATOR = "|"
 _ARG_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]*$")
@@ -120,7 +121,10 @@ _STRUCTURE_TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 #   start_construction: structure_type is optional at the schema level (a START without it continues an existing
 #   unfinished project at the target site); creating a NEW project requires it (enforced by the action gate).
 ACTION_ARG_SPECS: Dict[ExecutableActionType, Dict[str, Any]] = {
-    ExecutableActionType.START_CONSTRUCTION: {"required": (), "allowed": ("structure_type", "design_slot", "design_option")},
+    ExecutableActionType.START_CONSTRUCTION: {"required": (), "allowed": ("structure_type", "design_slot", "design_option", "size_units", "vip_floor")},
+    # material: a specific material (task package v2 typed bricks) the project is waiting on; absent = structural bricks.
+    # load: a cart load the Pilot chooses, "material:units,material:units" (cart model); takes precedence over material.
+    ExecutableActionType.TRANSPORT_RESOURCES: {"required": (), "allowed": ("material", "load")},
     # design_slot/design_option: the specification choice the Pilot makes for the next build step (or, for a repair, the slot it reworks).
     # The option menu is the same for every agent and never marks an option as correct (see Documentation/research/MITM_contracts.md).
     ExecutableActionType.CONTINUE_CONSTRUCTION: {"required": (), "allowed": ("design_slot", "design_option")},
@@ -131,6 +135,24 @@ ACTION_ARG_SPECS: Dict[ExecutableActionType, Dict[str, Any]] = {
     ExecutableActionType.EXTERNALIZE_KNOWLEDGE: {"required": ("kind", "element_id"), "allowed": ("kind", "element_id", "project_id")},
 }
 EXTERNALIZATION_KINDS: Tuple[str, ...] = ("claim", "evidence", "uncertainty", "design_note")
+
+
+_LOAD_ITEM = re.compile(r"^([a-z][a-z_]*):(\d+)$")
+
+
+def parse_cart_load(value: Any) -> Optional[Dict[str, int]]:
+    """"glass:2,soil_dirt:1" -> {"glass": 2, "soil_dirt": 1} (order kept); None when malformed or empty."""
+    load: Dict[str, int] = {}
+    for part in str(value or "").split(","):
+        match = _LOAD_ITEM.match(part.strip())
+        if not match or int(match.group(2)) <= 0:
+            return None
+        load[match.group(1)] = load.get(match.group(1), 0) + int(match.group(2))
+    return load or None
+
+
+def format_cart_load(load: Dict[str, int]) -> str:
+    return ",".join(f"{m}:{int(q)}" for m, q in load.items() if int(q) > 0)
 
 
 def decision_action_args(decision: Any) -> Dict[str, Any]:
@@ -174,6 +196,15 @@ def validate_action_args(action: ExecutableActionType, args: Any, *, allowed_str
         elif key == "kind":
             if value not in EXTERNALIZATION_KINDS:
                 errors.append(f"unknown_externalization_kind:{value}")
+        elif key == "load":
+            if parse_cart_load(value) is None:
+                errors.append("malformed_cart_load")
+        elif key == "size_units":
+            if not value.isdigit() or not 1 <= int(value) <= MAX_SIZE_UNITS:
+                errors.append("malformed_size_units")
+        elif key == "vip_floor":
+            if value not in ("true", "false"):
+                errors.append("malformed_vip_floor")
         elif key == "structure_type":
             if not _STRUCTURE_TYPE_PATTERN.match(value):
                 errors.append("malformed_structure_type")

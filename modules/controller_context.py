@@ -37,6 +37,9 @@ def affordance_blockers(aff: Dict[str, Any]) -> list[str]:
         return [str(b) for b in (aff.get("validation_blockers") or [])] or ["validation_not_ready"]
     if aff.get("action_type") == "inspect_information_source" and aff.get("source_accessible") is False:
         return [str(aff.get("source_blocker") or "private_source_inaccessible")]
+    if aff.get("material_available") is False:
+        # typed materials (task package v2): this option needs a material no pile holds enough of any more
+        return ["material_unavailable:" + ",".join(sorted(aff.get("materials_short") or []))]
     return []
 
 
@@ -85,6 +88,7 @@ def build_canonical_context(packet, *, agent_id: str, role: str, controller_type
             "data": list(cog.get("data_summary") or []),
             "information": list(cog.get("information_summary") or []),
             "knowledge": list(cog.get("knowledge_summary") or []),
+            **({"variants": dict(cog.get("belief_variants"))} if cog.get("belief_variants") else {}),
         },
         "known_gaps": list(cog.get("known_gaps") or []),
         "communications_and_artifacts": {

@@ -191,6 +191,10 @@ class SimulationState:
         self.construction_parameters = _load_task_construction_defaults(task_id)
         if isinstance(construction_parameters, dict):
             self.construction_parameters.update(construction_parameters)
+        self._resolve_task_condition(task_id)
+        from modules.dik_error import resolve_dik_error_condition
+
+        self.dik_error_condition = resolve_dik_error_condition(self.experimental_settings.get("dik_error"))  # all rates 0 unless the run sets them
         if phases is None and self.task_model.phases:
             phases = [
                 {
@@ -204,11 +208,18 @@ class SimulationState:
                 }
                 for p in self.task_model.phases
             ]
+        if phases is not None and self.task_condition and self.task_condition.get("overridden"):
+            from modules.task_condition import apply_to_phases
+
+            phases = apply_to_phases(phases, self.task_condition)
         self.environment = Environment(
             phases=phases,
             task_model=self.task_model,
             construction_parameters=self.construction_parameters,
         )
+        if self.support_model is not None:
+            # Every support evaluator of this run reads the condition-adjusted model (see ConstructionManager.support_model_for_run).
+            self.environment.construction.run_support_model = self.support_model
         self.agents = []
         self.num_runs = num_runs
         self.flash_mode = flash_mode
@@ -489,6 +500,7 @@ class SimulationState:
             if self.seed is not None:
                 agent.run_seed = self.seed
                 agent._rng = random.Random(f"{self.seed}:{agent.agent_id}")
+            agent.dik_error_condition = dict(self.dik_error_condition)
             construct_values = dict(config.get("constructs", {}))
             run_settings = self.experimental_settings
             agent_settings = dict((run_settings.get("per_agent") or {}).get(config.get("name", role_id), {}) or {})
@@ -934,6 +946,33 @@ class SimulationState:
             "mechanism_hook_keys": [f"{k[0]}::{k[1]}::{k[2]}" for k in sorted(getattr(agent, "hook_effects", {}).keys())],
         }
 
+    def _resolve_task_condition(self, task_id):
+        """Resolve the run's task condition (defaults + experimental_settings['task_condition']) and apply it before the world is built."""
+        from modules.support_accounting import load_support_model
+        from modules.task_condition import apply_to_support_model, apply_to_task_model, load_condition_config, resolve_task_condition
+
+        self.task_condition = None
+        self.support_model = None
+        try:
+            base_model = load_support_model(task_id)
+        except FileNotFoundError:
+            base_model = None
+        config = load_condition_config(task_id)
+        overrides = self.experimental_settings.get("task_condition")
+        if not config and not overrides:
+            self.support_model = base_model
+            return
+        self.task_condition = resolve_task_condition(self.task_model, base_model or {}, self.construction_parameters, overrides)
+        apply_to_task_model(self.task_model, self.task_condition, config)
+        for key, value in self.task_condition["resources"].items():
+            self.construction_parameters[key] = value
+        materials = self.task_condition.get("materials") or {}
+        for pile_id, stock in (materials.get("stock") or {}).items():
+            self.construction_parameters[f"{pile_id}_materials"] = dict(stock)
+        if materials.get("option_units"):
+            self.construction_parameters["option_material_units"] = materials["option_units"]
+        self.support_model = apply_to_support_model(base_model, self.task_condition) if base_model else None
+
     def _resolve_agent_controller_spec(self, config, role_id):
         """This agent's own ControllerSpec: run-level assignment by agent name or role, else the agent config's `controller`.
 
@@ -1251,6 +1290,41 @@ class SimulationState:
         return True
 
 
+    def _code_provenance(self):
+        """Which simulator code produced this run: git commit, branch, uncommitted changes, and a hash of modules/.
+
+        Computed once per run. The modules hash still identifies the code when git is unavailable
+        (for example a copied checkout). Never raises.
+        """
+        cached = getattr(self, "_code_provenance_cache", None)
+        if cached is not None:
+            return cached
+        import hashlib
+        import subprocess
+
+        root = Path(__file__).resolve().parents[1]
+
+        def git(*args):
+            try:
+                out = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=10)
+                return out.stdout.strip() if out.returncode == 0 else None
+            except Exception:
+                return None
+
+        status = git("status", "--porcelain", "--untracked-files=no")
+        digest = hashlib.sha1()
+        for path in sorted((root / "modules").glob("*.py")):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+        prov = {
+            "git_sha": git("rev-parse", "HEAD"),
+            "git_branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "git_dirty": None if status is None else bool(status),
+            "modules_sha1": digest.hexdigest()[:12],
+        }
+        self._code_provenance_cache = prov
+        return prov
+
     def _condition_provenance(self):
         """Hashes of the task package and experimental config files, so a condition can be reconstructed exactly."""
         import hashlib
@@ -1292,6 +1366,7 @@ class SimulationState:
                 for a in self.agents
             },
             "provenance_hashes": self._condition_provenance(),
+            "code_provenance": self._code_provenance(),
         }
 
     def _profile_mode_manifest(self, cfg):
@@ -1310,6 +1385,9 @@ class SimulationState:
         cfg = self.brain_backend_config
         return {
             "experimental_panel": self._experimental_manifest() if getattr(self, "agents", None) else {"run_level_settings": dict(self.experimental_settings)},
+            "task_condition": getattr(self, "task_condition", None),
+            "code_provenance": self._code_provenance(),
+            "dik_error": getattr(self, "dik_error_condition", None),
             "controller_assignments": self.controller_manifest() if getattr(self, "agents", None) else {},
             "configured_brain_backend": self.configured_brain_backend,
             "effective_brain_backend": self.effective_brain_backend,
@@ -1611,6 +1689,7 @@ class SimulationState:
                     "to_index": self.environment.current_phase_index,
                 },
             )
+            self._snapshot_rubric(previous_phase, "phase_end")
         for project in self.environment.construction.projects.values():
             if isinstance(project, dict):
                 self.team_knowledge_manager.upsert_construction_artifact(project, self.time)
@@ -1683,6 +1762,16 @@ class SimulationState:
             self.logger.log_event(self.time, "terminal_state_reached", {"terminal_state": reason, "sim_time": float(self.time), "mission_success_evaluated": False})
         return reason
 
+    def _dik_error_measures(self):
+        """The run's DIK error condition, team accuracy kept apart from team agreement, and per-agent error/conflict/repair counts."""
+        from modules.dik_error import team_accuracy_and_agreement
+
+        return {
+            "condition": dict(getattr(self, "dik_error_condition", None) or {}),
+            "team": team_accuracy_and_agreement(self.agents),
+            "per_agent": {a.name: a.dik_error_snapshot() for a in self.agents if hasattr(a, "dik_error_snapshot")},
+        }
+
     def _experimental_process_measures(self):
         """Smallest set of process measures needed to verify the seven manipulations; per agent and summed per team."""
         per_agent = {a.name: {"resolved_constituents": dict((getattr(a, "experimental_profile", {}) or {}).get("resolved_constituents", {})), **a.experimental_metrics_snapshot()} for a in self.agents}
@@ -1722,6 +1811,33 @@ class SimulationState:
         except Exception as exc:  # reporting must not break shutdown
             return {"schema": "outcome_breakdown/1", "error": repr(exc)}
 
+    def _rubric_needs_for(self, phase):
+        needs = (getattr(self, "task_condition", None) or {}).get("needs_by_phase") or {}
+        values = needs.get((phase or {}).get("id"))
+        if not values:
+            return None
+        return {k: v for k, v in values.items() if not k.startswith("cumulative_")}
+
+    def _evaluate_rubric(self, phase):
+        """Experimenter-rubric outcome against the cumulative needs of ``phase`` (read-only; None without a support model)."""
+        from modules.rubric_outcome import evaluate_rubric
+
+        model = getattr(self, "support_model", None)
+        if not model:
+            return None
+        result = evaluate_rubric(self.environment.construction, model, needs=self._rubric_needs_for(phase))
+        result["phase"] = (phase or {}).get("id")
+        return result
+
+    def _snapshot_rubric(self, phase, reason):
+        result = self._evaluate_rubric(phase)
+        if result is None:
+            return
+        result.update({"time": round(float(self.time), 2), "reason": reason})
+        snapshots = self.__dict__.setdefault("rubric_snapshots", {})
+        snapshots[str(result.get("phase") or (phase or {}).get("name") or len(snapshots))] = result
+        self.logger.log_event(self.time, "rubric_snapshot", {"phase": result.get("phase"), "reason": reason, "counts": result["counts"]})
+
     def _final_measures(self):
         """Authoritative end-of-run state read from the simulator (construction / environment)."""
         construction = self.environment.construction
@@ -1757,6 +1873,7 @@ class SimulationState:
                 "resources_exhausted_time": self.resources_exhausted_time,
                 "phase_at_end": phase.get("name"),
                 "pilots": {a.agent_id: self.get_agent_brain_runtime(a).get("pilot_id") for a in self.agents},
+                "code_provenance": self._code_provenance(),
             },
             "mission": {
                 # The Mars task package defines phase targets (colonists to support) but not the capacity
@@ -1775,9 +1892,17 @@ class SimulationState:
                 "resource_piles": piles,
                 "bridges": bridges,
                 "site_capacity": construction.get_site_capacity_summary(),
+                "materials": construction.materials_summary() if hasattr(construction, "materials_summary") else None,
+                "pending_material_needs": {pid: p.get("material_need") for pid, p in sorted(construction.projects.items()) if isinstance(p, dict) and p.get("material_need")},
+            },
+            "task_condition": getattr(self, "task_condition", None),
+            "experimenter_rubric": {
+                "end_of_run": self._evaluate_rubric(phase),
+                "phase_end_snapshots": dict(getattr(self, "rubric_snapshots", {}) or {}),
             },
             "team_plan_process": self.plan_process.summary(self.time, len(self.agents)),
             "experimental": self._experimental_process_measures(),
+            "dik_error": self._dik_error_measures(),
             "action_feedback": {
                 "repeated_action_failure_events": int(events_by_type.get("repeated_action_failure", 0)),
                 "agents_final_action_outcomes": {a.agent_id: list(getattr(a, "recent_action_outcomes", [])[-3:]) for a in self.agents},

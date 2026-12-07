@@ -92,7 +92,7 @@ def test_non_mapping_action_args_fail_closed():
 
 def test_arg_validation_is_per_action():
     # actions with structured arguments: typed start / connect, and (construction hardening) the specification choice on continue / repair and knowledge externalization
-    assert set(ACTION_ARG_SPECS) == {START, CONNECT, ExecutableActionType.CONTINUE_CONSTRUCTION, ExecutableActionType.REPAIR_OR_CORRECT_CONSTRUCTION, ExecutableActionType.EXTERNALIZE_KNOWLEDGE}
+    assert set(ACTION_ARG_SPECS) == {START, CONNECT, ExecutableActionType.CONTINUE_CONSTRUCTION, ExecutableActionType.REPAIR_OR_CORRECT_CONSTRUCTION, ExecutableActionType.EXTERNALIZE_KNOWLEDGE, ExecutableActionType.TRANSPORT_RESOURCES}
     assert validate_action_args(START, {}) == []
     assert validate_action_args(START, {"structure_type": "greenhouse"}) == []
     assert "unsupported_action_arg:site_id" in validate_action_args(START, {"structure_type": "greenhouse", "site_id": "site_b"})
@@ -134,7 +134,8 @@ def test_start_affordances_list_each_legal_type_and_are_read_only(sim):
         starts = [a for a in affordances if a["action_type"] == START.value]
         typed = [a for a in starts if a.get("start_mode") == "new_project"]
         assert {(a["target_id"], a["action_args"]["structure_type"]) for a in typed} == {("Build_Site_B", t) for t in TASK_STRUCTURES}, agent.role
-        assert all(set(a["action_args"]) == {"structure_type"} for a in typed)
+        assert all(set(a["action_args"]) == {"structure_type"} for a in typed if not a.get("vip_floor"))
+        assert all(a["action_args"] == {"structure_type": "house", "vip_floor": "true"} for a in typed if a.get("vip_floor"))  # pink-floor variant
         assert not [a for a in starts if a.get("start_mode") == "existing_project"]  # nothing unfinished yet
         assert all(a["target_id"] != "Build_Site_A" for a in starts)  # zero-capacity site
         assert all(a["target_id"] != "Build_Site_C" for a in starts)  # locked behind the bridge

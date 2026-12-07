@@ -138,7 +138,7 @@ class TaskValidationTests(unittest.TestCase):
     def test_phase_constrained_witness_detection(self):
         model = load_task_model("mars_colony")
         report = validate_task_model(model)
-        witness = report.constructive_witnesses["goal:G_PHASE1_SUPPORT_50_CIV"]
+        witness = report.constructive_witnesses["goal:G_PHASE1_SUPPORT"]
         self.assertTrue(witness["phase_constrained"])
         self.assertEqual(witness["phase_scope"], "phase1")
 
@@ -148,8 +148,8 @@ class TaskValidationTests(unittest.TestCase):
         critical_targets = [
             "rule:R_MISSION_MAXIMIZE_SURVIVAL",
             "goal:G_MISSION_SURVIVAL",
-            "goal:G_PHASE1_SUPPORT_50_CIV",
-            "goal:G_PHASE2_SUPPORT_40_CIV_20_VIP",
+            "goal:G_PHASE1_SUPPORT",
+            "goal:G_PHASE2_SUPPORT",
             "method:PM_VALIDATE_COLONY_PHASE1",
             "method:PM_ADAPT_COLONY_FOR_PHASE2",
         ]

@@ -11,6 +11,7 @@ responses, timeouts, or degraded backend states.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -85,17 +86,32 @@ def _content_text(value: Any) -> str:
     return ""
 
 
+class _HeldBeliefs(set):
+    """The held DIK ids (a set, as before) plus ``variants``: the held elements this agent holds a WRONG version of
+    (modules/dik_error.py; empty when no DIK errors occurred)."""
+
+    def __init__(self, ids=(), variants=None):
+        super().__init__(ids)
+        self.variants = dict(variants or {})
+
+
+def _variants_of(held_ids):
+    return getattr(held_ids, "variants", None) or {}
+
+
 def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[str, Any]], held_ids, task_id: str, seed_key: str) -> dict[str, Any]:
     """Procedural Baseline decision rule for a specification choice (a documented POLICY, not Mecha behaviour).
 
-    Among the offered options of the slot ``choice`` belongs to, the Procedural Pilot commits to ONE: if it holds a DIK element that
-    states the slot's requirement it intends a compliant option (uniformly among the compliant ones); otherwise it draws uniformly
-    among all offered options. The draw is stable for that agent, project and slot. Whether the realized artifact is valid is decided
-    later by the Environment, and an execution slip can still change the realized option.
+    Among the offered options of the slot ``choice`` belongs to, the Procedural Pilot commits to ONE, drawn uniformly among the
+    options its held DIK does not rule out (``SlotSpec.options_consistent_with``). Holding a fully specifying element leaves only
+    compliant options; a partial element (e.g. "soil needs a brown 2x2" alone) removes only what it actually excludes; holding
+    nothing relevant leaves the whole menu. The Pilot never sees the compliant set itself. The draw is stable for that agent,
+    project and slot. Whether the realized artifact is valid is decided later by the Environment, and an execution slip can still
+    change the realized option.
     """
     if not isinstance(choice, dict) or not choice.get("design_slot"):
         return choice
-    from modules.construction_spec import load_construction_specs, requirement_held
+    from modules.construction_spec import load_construction_specs
 
     key = (choice.get("action_type"), choice.get("target_id"), choice.get("design_slot"))
     members = [a for a in allowed_actions if isinstance(a, dict) and (a.get("action_type"), a.get("target_id"), a.get("design_slot")) == key]
@@ -103,7 +119,8 @@ def resolve_design_variant(choice: dict[str, Any], allowed_actions: list[dict[st
     spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
     if spec is None or not members:
         return choice
-    pool = [a for a in members if a.get("design_option") in spec.compliant] if requirement_held(spec, held_ids) else list(members)
+    consistent = set(spec.options_consistent_with(held_ids or (), _variants_of(held_ids)))
+    pool = [a for a in members if a.get("design_option") in consistent]
     pool = pool or list(members)
     options = sorted(a.get("design_option") for a in pool)
     pick = random.Random(f"{seed_key}|{choice.get('target_id')}|{choice.get('design_slot')}|{choice.get('action_type')}").choice(options)
@@ -1803,12 +1820,14 @@ class RuleBrain(BrainProvider):
             held = set(held_dik.get("data") or wm.get("data") or []) | set(held_dik.get("information") or wm.get("information") or [])
             held |= {normalize_rule_token(k) for k in (held_dik.get("knowledge") or wm.get("knowledge") or [])}
             seed_key = str(((getattr(context_packet, "task_context", {}) or {}).get("policy_seed_key")) or "ctx")
+            variants = dict(held_dik.get("variants") or {})
         else:
             cognitive = context_packet.individual_cognitive_state
             task_id = str((getattr(context_packet, "static_task_context", {}) or {}).get("task_id") or "mars_colony")
             held = set(cognitive.get("data_summary", [])) | set(cognitive.get("information_summary", [])) | {normalize_rule_token(k) for k in cognitive.get("knowledge_summary", [])}
             seed_key = "ctx"
-        return held, task_id, seed_key
+            variants = dict(cognitive.get("belief_variants") or {})
+        return _HeldBeliefs(held, variants), task_id, seed_key
 
     def _apply_design_choice_policy(self, action_scores, sorted_affordances, context_packet, *, is_request) -> None:
         """Score down the non-committed options of every offered slot so each slot counts as ONE variant in the family pick
@@ -1819,10 +1838,50 @@ class RuleBrain(BrainProvider):
         for i, a in enumerate(sorted_affordances):
             if a.get("design_slot"):
                 committed = resolve_design_variant(a, sorted_affordances, held, task_id, seed_key)
-                if committed is not a:
+                if committed is not a or self._substitutes_for_unavailable(committed, held, task_id):
                     key = f"{i}:{a.get('action_type')}"
                     if key in action_scores:
                         action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
+
+    @staticmethod
+    def _substitutes_for_unavailable(choice, held, task_id) -> bool:
+        """True when the committed option is one this agent's DIK rules out, picked only because every option it considers right is
+        unavailable (typed materials ran out). The Procedural Baseline does not knowingly build a wrong option; it leaves the slot."""
+        if not choice.get("materials_needed") and choice.get("material_available") is not False and not choice.get("design_slot"):
+            return False
+        from modules.construction_spec import load_construction_specs
+
+        specs = load_construction_specs(Path(__file__).resolve().parents[1] / "config" / "tasks" / str(task_id))
+        spec = next((sp for sp in (specs.get(str(choice.get("project_type") or "").lower()) or {}).values() if sp.slot_id == choice.get("design_slot")), None)
+        if spec is None:
+            return False
+        consistent = set(spec.options_consistent_with(held or (), _variants_of(held)))
+        return bool(consistent) and choice.get("design_option") not in consistent
+
+    VIP_FLOOR_BASIS = ("D_ARCH_VIP_FLOOR_PINK", "D_SHARED_PHASE2_TARGET")
+
+    def _apply_vip_floor_policy(self, action_scores, sorted_affordances, context_packet, *, is_request) -> None:
+        """Procedural rule for the VIP (pink-floor) house variant: considered only when this agent holds both that VIPs want pink floors
+        and that VIPs arrive (``VIP_FLOOR_BASIS``). Without both, the variant is scored down. With both, VIP and civilian variants of the
+        same start are a tie broken by a stable per-agent hash, never by list order."""
+        vip = [(i, a) for i, a in enumerate(sorted_affordances) if a.get("vip_floor")]
+        if not vip:
+            return
+        held, _task_id, seed_key = self._design_policy_inputs(context_packet, is_request)
+        grounded = all(e in held for e in self.VIP_FLOOR_BASIS)
+        for i, a in vip:
+            if grounded:
+                pick_vip = int(hashlib.sha1(f"{seed_key}:{a.get('target_id')}:{len(held)}".encode()).hexdigest(), 16) % 2 == 0
+                if pick_vip:
+                    for j, b in enumerate(sorted_affordances):
+                        if b is not a and not b.get("vip_floor") and b.get("action_type") == a.get("action_type") and b.get("target_id") == a.get("target_id") and (b.get("action_args") or {}).get("structure_type") == (a.get("action_args") or {}).get("structure_type"):
+                            key = f"{j}:{b.get('action_type')}"
+                            if key in action_scores:
+                                action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
+                    continue
+            key = f"{i}:{a.get('action_type')}"
+            if key in action_scores:
+                action_scores[key] -= self.DESIGN_NONSELECTED_PENALTY
 
     def _policy_core(self, context_packet, *, control_state: dict[str, Any] | None = None, is_request: bool = False) -> dict[str, Any]:
         # Authoritative fallback controller pipeline:
@@ -1911,6 +1970,7 @@ class RuleBrain(BrainProvider):
             startup_required_pending=frozenset(startup_pending),
         )
         self._apply_design_choice_policy(action_scores, sorted_affordances, context_packet, is_request=is_request)
+        self._apply_vip_floor_policy(action_scores, sorted_affordances, context_packet, is_request=is_request)
         preferred_for_mode = set(self.MODE_ACTION_PREFERENCES.get(selected_mode, {}).keys())
         legal_non_preferred = sorted(
             {

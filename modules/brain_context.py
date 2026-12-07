@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
-from modules.action_schema import ExecutableActionType
+from modules.action_schema import MAX_SIZE_UNITS, ExecutableActionType, format_cart_load
 
 
 @dataclass
@@ -177,7 +177,7 @@ class BrainContextBuilder:
             "epistemic_refresh_pressure": float(epistemic.get("refresh_pressure", 0.0) or 0.0),
         }
 
-    def _affordances(self, agent, environment, build_readiness: Dict[str, Any] | None = None, phase_profile: Dict[str, Any] | None = None, team_state: Dict[str, Any] | None = None, support_subgoals: List[Dict[str, Any]] | None = None, task_methods: List[Dict[str, Any]] | None = None, sim_time: float | None = None) -> List[Dict[str, Any]]:
+    def _affordances(self, agent, environment, build_readiness: Dict[str, Any] | None = None, phase_profile: Dict[str, Any] | None = None, team_state: Dict[str, Any] | None = None, support_subgoals: List[Dict[str, Any]] | None = None, task_methods: List[Dict[str, Any]] | None = None, sim_time: float | None = None, sim_state: Any = None) -> List[Dict[str, Any]]:
         if phase_profile is None:
             phase_profile = self._phase_profile(environment)
         if build_readiness is None:
@@ -394,15 +394,31 @@ class BrainContextBuilder:
                 continue
             # Build site. Two distinct, read-only facts: an unfinished project here can be worked on, and each
             # legal (site, structure type) start may create a new project. Neither says which one to choose.
+            typed = bool(getattr(environment.construction, "typed_materials", False))
+            sized = getattr(environment.construction, "SIZED_TYPES", {}) if typed else {}
+            demand_sizes = self._demand_sizing(agent, sim_state, environment) if (sized and sim_state is not None) else {}
             for option in start_options_by_target.get(target_name, []):
-                legal.append(
-                    {
-                        **base,
-                        "start_mode": "new_project",
-                        "action_args": {"structure_type": option["structure_type"]},
-                        "required_resources": dict(option["required_resources"]),
-                    }
-                )
+                start = {
+                    **base,
+                    "start_mode": "new_project",
+                    "action_args": {"structure_type": option["structure_type"]},
+                    "required_resources": dict(option["required_resources"]),
+                }
+                if option["structure_type"] in sized:
+                    # Size is the Pilot's to set (action_args.size_units; default 1). Larger structures need more bricks. When this agent's
+                    # own DIK justifies a size (held targets and capacities, minus structures already started), the offer carries it.
+                    start[sized[option["structure_type"]] + "_allowed"] = [1, int(environment.construction.parameters.get("max_size_units", 12) or 12)]
+                    size = demand_sizes.get("greenhouse" if option["structure_type"] == "greenhouse" else "house")
+                    if size and size > 1:
+                        start = {**start, "action_args": {**start["action_args"], "size_units": str(size)}, "demand_size_units": size}
+                legal.append(start)
+                if typed and option["structure_type"] in ("house", "housing"):
+                    # A pink floor makes the house VIP housing. Offered to everyone; whether VIPs need one is DIK the Pilot may or may not hold.
+                    vip = {**start, "action_args": {"structure_type": option["structure_type"], "vip_floor": "true"}, "vip_floor": True}
+                    vip.pop("demand_size_units", None)
+                    if demand_sizes.get("house_vip", 0) > 1:
+                        vip = {**vip, "action_args": {**vip["action_args"], "size_units": str(demand_sizes["house_vip"])}, "demand_size_units": demand_sizes["house_vip"]}
+                    legal.append(vip)
 
         bricks_available = self._bricks_available(environment, agent)
 
@@ -427,8 +443,24 @@ class BrainContextBuilder:
                     slots.append((pending["slot_id"], pending["label"], list(pending["options"])))
             if not slots:
                 return [] if repair else [aff]
-            return [{**aff, "action_args": {**dict(aff.get("action_args") or {}), "design_slot": slot_id, "design_option": option}, "design_slot": slot_id, "design_slot_label": label, "design_option": option}
-                    for slot_id, label, options in slots for option in options]
+            variants = [{**aff, "action_args": {**dict(aff.get("action_args") or {}), "design_slot": slot_id, "design_option": option}, "design_slot": slot_id, "design_slot_label": label, "design_option": option}
+                        for slot_id, label, options in slots for option in options]
+            if getattr(cm, "typed_materials", False):
+                # Typed materials: an option whose material can no longer be had (staged here + every pile) is stated as unavailable up front.
+                for v in variants:
+                    step = next((s for s, sp in cm.project_slots(project) if sp.slot_id == v["design_slot"]), None)
+                    need = cm.step_material_need(project, (step or {}).get("component"), v["design_option"]) if step else {}
+                    staged = project.get("staged_materials") or {}
+                    short = sorted(m for m, q in need.items() if int(staged.get(m, 0) or 0) + cm.material_stock(m, accessible_only=True) < q)
+                    v["materials_needed"] = dict(need)
+                    if short:
+                        # out of reach now: used up, or only beyond the bridge before it is built (materials_beyond_bridge says which)
+                        v["material_available"] = False
+                        v["materials_short"] = short
+                        beyond = sorted(m for m in short if int(staged.get(m, 0) or 0) + cm.material_stock(m) >= need[m])
+                        if beyond:
+                            v["materials_beyond_bridge"] = beyond
+            return variants
 
         for project_id, project in sorted(environment.construction.projects.items()):
             if not isinstance(project, dict) or str(project.get("status") or "") == "complete" or project.get("validated_complete"):
@@ -469,7 +501,38 @@ class BrainContextBuilder:
             # Each fact below is stated per exact project; which one to work on is the Pilot's choice.
             if needs_material and bricks_available:
                 legal.append({**base, "action_type": ExecutableActionType.TRANSPORT_RESOURCES.value, "work_stage": "material_delivery", "duration_s": 30.0, "utility": utility_for(ExecutableActionType.TRANSPORT_RESOURCES)})
-            if not physically_complete:
+            # Typed materials the project is waiting on (for the option a Pilot already named). Offered only while some pile holds it.
+            # While such a material can still be fetched, the build step is not offered (it would predictably fail, exactly like a
+            # START before bricks are staged); when no pile holds it any more, the build options are offered again so a Pilot can
+            # choose differently.
+            outstanding_fn = getattr(environment.construction, "outstanding_materials", None)
+            outstanding = (outstanding_fn(project_id) if callable(outstanding_fn) else {}) or {}
+            fetchable = {m: q for m, q in outstanding.items() if environment.construction.material_piles(m)}
+            if fetchable:
+                materials_staged = False
+                base["materials_staged"] = False
+                base["typed_materials_outstanding"] = dict(fetchable)
+            if fetchable:
+                # One cart trip: a suggested load that fills the cart with what this project waits on first, then what other projects at the
+                # same site still need (observable site deficits), limited to materials a reachable pile holds. A Pilot may send any load.
+                cm = environment.construction
+                pending = project.get("material_need") or {}
+                capacity = cm.cart_capacity()
+                desired = dict(sorted(fetchable.items()))
+                for material, qty in sorted((cm.site_deficits(project.get("site_id")) or {}).items()):
+                    desired[material] = max(desired.get(material, 0), int(qty))
+                suggested = {}
+                for material, qty in desired.items():
+                    if not cm.material_piles(material):
+                        continue
+                    add = min(int(qty), capacity - sum(suggested.values()))
+                    if add > 0:
+                        suggested[material] = add
+                legal.append({**base, "action_type": ExecutableActionType.TRANSPORT_RESOURCES.value, "work_stage": "typed_material_delivery", "duration_s": 30.0,
+                              "action_args": {"load": format_cart_load(suggested)}, "cart_load": dict(suggested), "cart_capacity": capacity,
+                              "materials_outstanding": dict(fetchable), "site_deficits": cm.site_deficits(project.get("site_id")),
+                              "material_for": {"slot_id": pending.get("slot_id"), "option": pending.get("option")}, "utility": utility_for(ExecutableActionType.TRANSPORT_RESOURCES)})
+            if not physically_complete and not fetchable:
                 if progressed:
                     legal.extend(design_variants({**base, "action_type": ExecutableActionType.CONTINUE_CONSTRUCTION.value, "utility": utility_for(ExecutableActionType.CONTINUE_CONSTRUCTION)}, project_id, project, materials_staged))
                 elif materials_staged:
@@ -483,7 +546,7 @@ class BrainContextBuilder:
                 legal.append({**base, "action_type": ExecutableActionType.VALIDATE_CONSTRUCTION.value, "utility": utility_for(ExecutableActionType.VALIDATE_CONSTRUCTION, target_kind="build"),
                               "validation_failed": failed_here, "validation_candidate": not failed_here,
                               "validation_ready": validation_ready, "validation_blockers": [] if validation_ready else [str(b) for b in (readiness.get("blockers") or ["validation_not_ready"])]})
-            if progressed and environment.construction.observed_validation_failure(project):
+            if progressed and not fetchable and environment.construction.observed_validation_failure(project):
                 # REPAIR is advertised only where an error has been OBSERVED (a failed validation). Whether the agent's own
                 # knowledge can ground the repair is stated up front (the same check that gates execution) so the Pilot can
                 # choose to acquire grounding instead of picking a repair that predictably fails.
@@ -598,6 +661,45 @@ class BrainContextBuilder:
                 aff["serves_task_methods"] = serves
 
     @staticmethod
+    def _demand_sizing(agent, sim_state, environment) -> Dict[str, int]:
+        """Structure sizes this agent can justify from the DIK it HOLDS (targets + per-unit capacities) and the observable structures
+        already started: {"house": blocks, "house_vip": blocks, "greenhouse": soil units}. Missing basis -> no entry. Read-only."""
+        import math
+
+        held = set()
+        for ids in agent._held_dik_ids()[:2]:
+            held |= set(ids)
+        condition = getattr(sim_state, "task_condition", None) or {}
+        phases = condition.get("phases") or {}
+        capacity = condition.get("capacity") or {}
+        if not phases or not capacity:
+            return {}
+        civ = vip = 0
+        if "D_SHARED_PHASE1_TARGET" in held and "phase1" in phases:
+            civ += int(phases["phase1"]["civilians"]); vip += int(phases["phase1"]["VIPs"])
+        if "D_SHARED_PHASE2_TARGET" in held and "phase2" in phases:
+            civ += int(phases["phase2"]["civilians"]); vip += int(phases["phase2"]["VIPs"])
+        projects = [p for p in environment.construction.projects.values() if isinstance(p, dict)]
+        cap = int(environment.construction.parameters.get("max_size_units", 12) or 12)
+        sizes = {}
+        if "D_ARCH_CAPACITY_PER_2X2" in held and (civ or vip):
+            houses = [p for p in projects if str(p.get("type")) in ("house", "housing")]
+            have_civ = sum(int(p.get("floor_units", 1) or 1) for p in houses if not p.get("vip_floor"))
+            have_vip = sum(int(p.get("floor_units", 1) or 1) for p in houses if p.get("vip_floor"))
+            need_civ = math.ceil(civ / int(capacity["housing_civilians_per_unit"])) - have_civ
+            need_vip = math.ceil(vip / int(capacity["housing_vips_per_unit"])) - have_vip
+            if need_civ > 0:
+                sizes["house"] = min(cap, need_civ)
+            if need_vip > 0:
+                sizes["house_vip"] = min(cap, need_vip)
+        if "D_BOT_SOIL_SUPPORT_CAPACITY" in held and (civ or vip):
+            have_soil = sum(int(p.get("soil_units", 1) or 1) for p in projects if str(p.get("type")) == "greenhouse")
+            need_soil = math.ceil(civ / int(capacity["soil_civilians_per_unit"])) + math.ceil(vip / int(capacity["soil_vips_per_unit"])) - have_soil
+            if need_soil > 0:
+                sizes["greenhouse"] = min(cap, need_soil)
+        return sizes
+
+    @staticmethod
     def _support_reasoning(agent, sim_state, environment) -> Dict[str, Any]:
         """Support subgoals this agent can recognise from the DIK it holds (read-only; chooses nothing)."""
         from modules.support_accounting import load_support_model
@@ -605,10 +707,12 @@ class BrainContextBuilder:
 
         task_id = getattr(getattr(sim_state, "task_model", None), "task_id", None) or "mars_colony"
         config = load_support_reasoning(task_id)
-        try:
-            model = load_support_model(task_id)
-        except FileNotFoundError:
-            model = None
+        model = getattr(sim_state, "support_model", None)  # condition-adjusted (modules/task_condition.py)
+        if model is None:
+            try:
+                model = load_support_model(task_id)
+            except FileNotFoundError:
+                model = None
         construction = environment.construction
         if not config or not model or not hasattr(construction, "list_connection_options"):
             return {"subgoals": [], "held_basis_only": True}
@@ -633,7 +737,8 @@ class BrainContextBuilder:
         nodes = getattr(getattr(environment, "construction", None), "resource_nodes", None)
         if not isinstance(nodes, dict):
             return True  # unknown model: do not hide the action
-        return any(int(getattr(pile, "quantity", 0) or 0) > 0 for pile in nodes.values())
+        accessible = getattr(environment.construction, "pile_accessible", lambda _pid: True)
+        return any(int(getattr(pile, "quantity", 0) or 0) > 0 and accessible(pid) for pid, pile in nodes.items())
 
     def _world_affordance_summary(self, agent, environment) -> Dict[str, Any]:
         physical_obstacles = [
@@ -853,7 +958,7 @@ class BrainContextBuilder:
         team_state["experimental_opportunities"] = agent._experimental_opportunities(sim_state, environment)
         support_reasoning = self._support_reasoning(agent, sim_state, environment)
         task_methods = agent._task_method_status(current_phase.get("name", "default"))
-        action_affordances = self._affordances(agent, environment, build_readiness=build_readiness, phase_profile=phase_profile, team_state=team_state, support_subgoals=support_reasoning["subgoals"], task_methods=task_methods, sim_time=float(sim_state.time))
+        action_affordances = self._affordances(agent, environment, build_readiness=build_readiness, phase_profile=phase_profile, team_state=team_state, support_subgoals=support_reasoning["subgoals"], task_methods=task_methods, sim_time=float(sim_state.time), sim_state=sim_state)
 
         static_task_context = {
             "task_id": getattr(getattr(sim_state, "task_model", None), "task_id", None) or "mars_colony",
@@ -909,6 +1014,9 @@ class BrainContextBuilder:
             "data_summary": data_summary,
             "information_summary": information_summary,
             "knowledge_summary": knowledge_summary,
+            # held elements this agent holds a WRONG version of (modules/dik_error.py); present only when there are any, so a run
+            # without DIK errors builds exactly the same context as before. These are the agent's own beliefs, not a truth label.
+            **({"belief_variants": dict(sorted(agent.dik_belief_variants.items()))} if getattr(agent, "dik_belief_variants", None) else {}),
             "known_gaps": list(agent.known_gaps),
             "support_reasoning": support_reasoning,
             "task_methods": task_methods,

@@ -1,0 +1,49 @@
+pile_id,printout_bin,piece,colour,brick_class,size,count,studs_per_piece,printout_purpose
+pile_a,A,brick,Blue (DARK),dark_blue,1x2,4,2,Main: Connectors
+pile_a,A,brick,Blue (DARK),dark_blue,1x3,6,3,Main: Connectors
+pile_a,A,brick,Blue (DARK),dark_blue,1x4,10,4,Main: Connectors
+pile_a,A,brick,Blue (TRANSLU),translucent_blue,2x4,8,8,Main: Water Generator
+pile_a,A,brick,Blue (TRANSLU),translucent_blue,2x2,22,4,Main: Water Generator
+pile_a,A,brick,Brown,brown,2x2,10,4,Main: Greenhouse
+pile_a,A,slope,Brown,brown,2x2,9,4,Misc. Structural
+pile_a,A,brick,Clear (TRANSLU),clear,2x4,8,8,Main: Greenhouse
+pile_a,A,brick,Clear (TRANSLU),clear,2x2,16,4,Main: Greenhouse
+pile_a,A,brick,Green (DARK),dark_green,1x3,6,3,Main: Connectors
+pile_a,A,brick,Green (DARK),dark_green,1x2,8,2,Main: Connectors
+pile_a,A,plate,Green (LIGHT),light_green,1x4,22,4,Main: Greenhouse
+pile_a,A,plate,Green (LIGHT),light_green,2x2,8,4,Main: Greenhouse
+pile_a,A,brick,Grey,grey,2x4,6,8,Main: Water Generator
+pile_a,A,brick,Grey,grey,1x4,11,4,Main: Water Generator
+pile_a,A,brick,Grey,grey,1x3,10,3,Main: Water Generator
+pile_a,A,plate,Grey,grey,1x8,9,8,Misc. Structural
+pile_a,A,brick,Orange,orange,2x4,9,8,Misc. Structural
+pile_a,A,brick,Pink,pink,2x2,42,4,Main: Housing (VIP)
+pile_a,A,brick,Red,red,2x4,14,8,Misc. Structural
+pile_a,A,brick,-White-,white,1x4,8,4,Misc. Structural
+pile_a,A,plate,-White-,white,1x8,14,8,Misc. Structural
+pile_a,A,plate,-White-,white,1x6,16,6,Misc. Structural
+pile_a,A,brick,Yellow,yellow,2x4,8,8,Misc. Structural
+pile_c,B,brick,Blue (DARK),dark_blue,2x4,4,8,Misc. Structural
+pile_c,B,brick,Blue (TRANSLU),translucent_blue,2x4,6,8,Main: Water Generator
+pile_c,B,brick,Blue (TRANSLU),translucent_blue,2x2,10,4,Main: Water Generator
+pile_c,B,brick,Brown,brown,2x2,20,4,Main: Greenhouse
+pile_c,B,brick,Clear (TRANSLU),clear,2x4,10,8,Main: Greenhouse
+pile_c,B,brick,Clear (TRANSLU),clear,2x2,10,4,Main: Greenhouse
+pile_c,B,plate,Green (LIGHT),light_green,1x4,10,4,Main: Greenhouse
+pile_c,B,plate,Green (LIGHT),light_green,2x2,18,4,Main: Greenhouse
+pile_c,B,brick,Grey,grey,2x4,4,8,Main: Water Generator
+pile_c,B,plate,Grey,grey,1x6,20,6,Main: Water Generator
+pile_c,B,plate,Grey,grey,1x4,6,4,Misc. Structural
+pile_c,B,plate,Purple,purple,1x8,3,8,Misc. Structural
+pile_c,B,plate,Purple,purple,1x6,6,6,Misc. Structural
+pile_c,B,brick,Red,red,2x3,8,6,Misc. Structural
+pile_c,B,brick,Red,red,1x4,24,4,Misc. Structural
+pile_c,B,brick,Red,red,1x3,8,3,Misc. Structural
+pile_c,B,elbow,Red,red,3-stud,4,3,Misc. Structural
+pile_c,B,slope,Red,red,2x2,6,4,Misc. Structural
+pile_c,B,brick,-White-,white,2x2,4,4,Misc. Structural
+pile_c,B,brick,-White-,white,2x3,4,6,Misc. Structural
+pile_c,B,plate,-White-,white,2x2,14,4,Misc. Structural
+pile_c,B,brick,Yellow,yellow,2x3,12,6,Misc. Structural
+pile_c,B,brick,Yellow,yellow,1x4,8,4,Misc. Structural
+pile_c,B,brick,Yellow,yellow,2x4,8,8,Misc. Structural

@@ -33,11 +33,30 @@ sys.path.insert(0, str(ROOT))
 NEUTRAL = {"teamwork_potential": 0.5, "taskwork_potential": 0.5}
 
 
-def _cond(constructs=None, overrides=None, factor=None, level=None, controllers=None):
+# Run-level experimental settings a conditions file may carry through unchanged to the simulator:
+#   per_agent       {"Architect": {"constructs": {...}, "constituent_overrides": {...}}, ...}
+#   task_condition  task-condition overrides (phases / capacity / resources), validated by modules/task_condition.py
+#   dik_error       wrong-belief rates (source_misread_rate, memory_corruption_rate_per_min, ...)
+#   profile_mode    compact_panel (default here) or broad_legacy
+PASS_THROUGH_KEYS = ("per_agent", "task_condition", "dik_error", "profile_mode")
+DESIGN_KEYS = {"constructs", "constituent_overrides", "factor", "level", "controller_assignments", "description", *PASS_THROUGH_KEYS}
+
+
+def _cond(constructs=None, overrides=None, factor=None, level=None, controllers=None, extra=None):
     spec = {"constructs": {**NEUTRAL, **(constructs or {})}, "constituent_overrides": dict(overrides or {}), "factor": factor, "level": level}
     if controllers:
         spec["controller_assignments"] = dict(controllers)  # per-agent controller composition is part of the condition identity
+    for key in PASS_THROUGH_KEYS:
+        if extra and key in extra:
+            spec[key] = json.loads(json.dumps(extra[key]))  # deep copy; part of the condition identity
     return spec
+
+
+def _cond_from_design(cname, spec):
+    unknown = sorted(set(spec) - DESIGN_KEYS)
+    if unknown:  # never silently ignore a design key
+        raise SystemExit("condition %r: unknown key(s) %s; allowed: %s" % (cname, unknown, sorted(DESIGN_KEYS)))
+    return _cond(spec.get("constructs"), spec.get("constituent_overrides"), spec.get("factor"), spec.get("level"), spec.get("controller_assignments"), extra=spec)
 
 
 CONDITIONS = {"A_neutral": _cond(factor="neutral", level=0.5)}
@@ -62,6 +81,9 @@ def _settings(name):
     out = {"constructs": dict(c["constructs"]), "constituent_overrides": dict(c["constituent_overrides"]), "profile_mode": "compact_panel"}
     if c.get("controller_assignments"):
         out["controller_assignments"] = dict(c["controller_assignments"])
+    for key in PASS_THROUGH_KEYS:
+        if key in c:
+            out[key] = json.loads(json.dumps(c[key]))
     return out
 
 
@@ -201,10 +223,10 @@ def main(argv=None):
         design = json.loads(Path(args.conditions_file).read_text(encoding="utf-8"))
         CONDITIONS.clear()
         for cname, spec in design.items():
-            CONDITIONS[cname] = _cond(spec.get("constructs"), spec.get("constituent_overrides"), spec.get("factor"), spec.get("level"), spec.get("controller_assignments"))
+            CONDITIONS[cname] = _cond_from_design(cname, spec)
     if args.list_conditions:
         for cname, spec in CONDITIONS.items():
-            print(cname, json.dumps({"constructs": spec["constructs"], "constituent_overrides": spec["constituent_overrides"]}))
+            print(cname, json.dumps(_settings(cname)))
         return 0
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

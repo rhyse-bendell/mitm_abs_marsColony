@@ -57,7 +57,7 @@ class ConstructionSystemRuleTests(unittest.TestCase):
         cfg_path = Path("config/tasks/mars_colony/construction_parameters.json")
         payload = json.loads(cfg_path.read_text(encoding="utf-8"))
         self.assertEqual(payload["bridge_bc_cost"], 20)
-        self.assertEqual(payload["carry_capacity"], 1)
+        self.assertEqual(payload["carry_capacity"], 4)  # a cart load per trip (task package v2; a task-condition factor)
         self.assertEqual(payload["site_a_capacity"], 0)
 
     def test_experiment_parameters_propagate_to_simulation(self):

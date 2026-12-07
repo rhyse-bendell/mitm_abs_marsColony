@@ -151,9 +151,10 @@ def test_transport_delivery_mutates_through_construction_and_is_gated_without_a_
     agent.transport_state.update(
         {"stage": "in_transit", "carrying": {"resource_type": "bricks", "quantity": 1}, "pickup_source_id": "pile_a", "bound_project_id": pid}
     )
-    with patch.object(cm, "deliver_resource", wraps=cm.deliver_resource) as spy:
+    with patch.object(cm, "unload_cart", wraps=cm.unload_cart) as spy:
         _execute(sim, agent, _decision(A.TRANSPORT_RESOURCES, pid))
-    assert spy.called and cm.projects[pid]["delivered_resources"]["bricks"] == 1
+    # the cart is unloaded into the construction zone's stock, which the project builds from
+    assert spy.called and cm.site_stock_of("site_b", "bricks") == 1
 
     for pile in cm.resource_nodes.values():
         pile.quantity = 0

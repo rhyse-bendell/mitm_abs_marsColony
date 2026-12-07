@@ -191,6 +191,13 @@ def scan_events(path, early):
                     s["D04_first_plan_time"] = t
             elif et == "team_plan_committed":
                 s["D04_plan_commitments"] += 1
+            elif et == "dik_error_introduced":
+                s["C05_wrong_beliefs_introduced"] += 1
+                s["C05_wrong_beliefs_introduced_via_%s" % p.get("route")] += 1
+            elif et == "dik_belief_conflict_detected":
+                s["E01_belief_conflicts_detected"] += 1
+            elif et == "dik_belief_revised":
+                s["E01_beliefs_revised"] += 1
             elif et in ("phase_transition", "phase_started", "phase_changed"):
                 if phase2_time is None and t > 0:
                     phase2_time = t
@@ -217,6 +224,7 @@ INTERESTING = {
     "construction_validated_correct", "construction_mismatch_detected", "construction_repair_episode",
     "assistance_requested", "project_state_message_received", "support_deficit_recognized",
     "team_plan_proposed", "team_plan_committed", "phase_transition", "phase_started", "phase_changed",
+    "dik_error_introduced", "dik_belief_conflict_detected", "dik_belief_revised",
 }
 
 
@@ -225,7 +233,17 @@ def session_row(folder, early):
     man = load_json(os.path.join(folder, "session_manifest.json")) or {}
     fm = load_json(os.path.join(folder, "measures", "final_measures.json")) or {}
     r["seed"] = man.get("seed", dig(fm, "run", "seed"))
-    r["git_sha"] = man.get("git_sha") or man.get("source_revision") or dig(man, "provenance", "git_sha")
+    # characterization_batch.py layout: <out>/runs/<condition>/seed_<n>/Outputs/<session>
+    parts = os.path.normpath(folder).split(os.sep)
+    if "runs" in parts and len(parts) > parts.index("runs") + 2 and parts[parts.index("runs") + 2].startswith("seed_"):
+        r["batch_condition"] = parts[parts.index("runs") + 1]
+    prov = man.get("code_provenance") or dig(fm, "run", "code_provenance") or {}
+    r["git_sha"] = prov.get("git_sha") or man.get("git_sha")
+    r["git_dirty"] = prov.get("git_dirty")
+    r["modules_sha1"] = prov.get("modules_sha1")
+    tc = man.get("task_condition") or fm.get("task_condition") or {}
+    r["task_condition_sha1"] = tc.get("sha1")
+    r["task_condition_overridden"] = "|".join(tc.get("overridden") or []) or None
     r["composition"] = dig(man, "controller_assignments", "composition_id")
     r["local_model"] = man.get("local_model_name")
     r["fallback_count"] = man.get("fallback_count")
@@ -265,6 +283,39 @@ def session_row(folder, early):
         r["F01_%s_min" % k] = rng.get("min")
         r["F01_%s_max" % k] = rng.get("max")
     r["F01_mission_success"] = dig(fm, "mission", "mission_success")
+    # Experimenter Log rubric (task package v2): counts against needs, at end of run and at each phase end
+    rub = fm.get("experimenter_rubric") or {}
+    snaps = [("end", rub.get("end_of_run") or {})]
+    ph = rub.get("phase_end_snapshots") or {}
+    snaps += list(ph.items()) if isinstance(ph, dict) else [(str(i), x) for i, x in enumerate(ph)]
+    for label, snap in snaps:
+        label = str(label).replace(" ", "")
+        for k, v in (snap.get("counts") or {}).items():
+            r["F01_rubric_%s_%s" % (label, k)] = v
+            need = (snap.get("needs") or {}).get(k.replace("_built_connected", ""))
+            if need:
+                r["F01_rubric_%s_%s_share_of_need" % (label, k)] = round(min(1.0, (v or 0) / need), 4)
+        conn = snap.get("resource_connections") or {}
+        for res in ("water", "food"):
+            r["F03_rubric_%s_%s_connections_built" % (label, res)] = dig(conn, res, "built")
+            r["F03_rubric_%s_%s_connections_functional_min" % (label, res)] = dig(conn, res, "functional", "min")
+            r["F03_rubric_%s_%s_connections_functional_max" % (label, res)] = dig(conn, res, "functional", "max")
+        errs = snap.get("construction_errors") or {}
+        for k in ("structures_with_errors", "near_miss_structures", "slot_errors_final", "errors_introduced", "errors_repaired",
+                  "structures_with_detected_errors"):
+            r["E01_rubric_%s_%s" % (label, k)] = errs.get(k)
+        for cause, n in (errs.get("by_cause") or {}).items():
+            r["E01_rubric_%s_slot_errors_cause_%s" % (label, cause)] = n
+    # Wrong beliefs (PR 251): accuracy separately from agreement; scalar fields only
+    de = fm.get("dik_error") or {}
+
+    def flat(prefix, d, depth=0):
+        for k, v in d.items():
+            if isinstance(v, dict) and depth < 2:
+                flat("%s_%s" % (prefix, k), v, depth + 1)
+            elif isinstance(v, (int, float, str, bool)) or v is None:
+                r["%s_%s" % (prefix, k)] = v
+    flat("C05_dik_error", de)
     r["F02_bricks_to_projects"] = dig(fm, "construction", "bricks_delivered_to_projects")
     r["F02_resources_exhausted_time"] = dig(fm, "run", "resources_exhausted_time")
     ts = load_json(os.path.join(folder, "measures", "team_summary.json")) or {}

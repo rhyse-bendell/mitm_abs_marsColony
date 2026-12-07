@@ -124,6 +124,7 @@ class ConstructionManager:
         from modules.construction_spec import load_construction_specs
 
         self.specs = load_construction_specs(getattr(task_model, "base_path", None)) if task_model is not None else {}
+        self._init_typed_materials(getattr(task_model, "base_path", None) if task_model is not None else None)
         self._project_counters: Dict[Tuple[str, str], int] = {}
         self._warned_legacy_targets = set()
 
@@ -264,7 +265,267 @@ class ConstructionManager:
         return f"{site_id}_{structure_type}_{next_idx:03d}"
 
 # Project creation initializes physical + epistemic workspace state for a structure.
-    def create_project(self, site_id, structure_type=None, *, template=None, target_id=None, author="system", project_id_override=None):
+    # ---- typed materials (task package v2: Resource Split Printout) -------------------------------------------------------------
+    # Generic "bricks" remain the structural bulk (walls, ceilings, caps, bridge) and keep the pile_*_quantity economy. Specific
+    # materials (pink floor, dirt, grass, glass, translucent blue, grey foundation, dark green / dark blue connectors) are separate
+    # per-pile stocks. A build step whose chosen option uses a material cannot be built until that material, in the quantity the
+    # option and the structure's size need, has been carried to the project. Which option is chosen stays the Pilot's choice.
+    SIZED_TYPES = {"house": "floor_units", "housing": "floor_units", "greenhouse": "soil_units"}
+
+    def _init_typed_materials(self, base_path):
+        from modules.brick_inventory import load_option_materials, load_typed_piles
+
+        typed = load_typed_piles(base_path=base_path) if (base_path and self.parameters.get("typed_materials", True)) else None
+        self.typed_materials = bool(typed)
+        self.option_materials = load_option_materials(base_path=base_path) if typed else {}
+        # A run's task condition may set every option's material units (materials.option_units); it replaces the package table.
+        units = self.parameters.get("option_material_units") if typed else None
+        if isinstance(units, dict):
+            table = {}
+            for stype, slots in units.items():
+                for slot, options in (slots or {}).items():
+                    for option, mats in (options or {}).items():
+                        scaled = {r["material"]: r["per_size_unit"] for r in self.option_materials.get((stype, slot, option), [])}
+                        table[(stype, slot, option)] = [{"material": m, "units": int(q), "per_size_unit": scaled.get(m, False)} for m, q in mats.items() if int(q) > 0]
+            self.option_materials = table
+        self.site_material_inventory = {site_id: {} for site_id in self.sites}
+        for pile_id, materials in (typed or {}).items():
+            pile = self.resource_nodes.get(pile_id)
+            if pile is None:
+                continue
+            stock = {m: int(q) for m, q in materials.items() if m != "structural"}
+            stock.update({m: int(q) for m, q in (self.parameters.get(f"{pile_id}_materials") or {}).items()})
+            self.site_material_inventory[pile.site_id] = stock
+        self.initial_material_inventory = {site: dict(stock) for site, stock in self.site_material_inventory.items()}
+        # Cart model (task package v2): carts are unloaded into a build site's construction-zone stock; any project at that site builds
+        # from it, and bricks removed in a rework go back to it. 'bricks' = structural bulk.
+        self.site_stock = {site_id: {} for site_id in self.sites}
+
+    def site_stock_of(self, site_id, material="bricks"):
+        return int((self.site_stock.get(site_id) or {}).get(material, 0) or 0)
+
+    def unload_cart(self, site_id, load):
+        """A cart's load ({material: units}) is unloaded into the site's construction-zone stock."""
+        if site_id not in self.site_stock:
+            return False
+        stock = self.site_stock[site_id]
+        for material, qty in (load or {}).items():
+            if int(qty) > 0:
+                stock[material] = int(stock.get(material, 0) or 0) + int(qty)
+        self.update()
+        return True
+
+    def _draw_from_site(self, site_id, material, quantity):
+        """Take up to ``quantity`` units of ``material`` from the site's stock; returns how many were taken."""
+        stock = self.site_stock.get(site_id) or {}
+        taken = max(0, min(int(quantity), int(stock.get(material, 0) or 0)))
+        if taken:
+            stock[material] -= taken
+        return taken
+
+    def _draw_bricks_for_project(self, project):
+        """The builder takes the project's remaining structural bricks from its site's stock (bricks at the site are shared)."""
+        required = int(project["required_resources"].get("bricks", 0) or 0)
+        staged = int((project.get("staged_resources") or {}).get("bricks", 0) or 0)
+        taken = self._draw_from_site(project.get("site_id"), "bricks", required - staged)
+        if taken:
+            project.setdefault("staged_resources", {})["bricks"] = staged + taken
+            project["delivered_resources"]["bricks"] = min(required, int(project["delivered_resources"].get("bricks", 0) or 0) + taken)
+        return taken
+
+    def site_deficits(self, site_id):
+        """What unfinished projects at a site still need beyond what is staged and in the site's stock (observable; read-only)."""
+        need = {}
+        for project in self.projects.values():
+            if not isinstance(project, dict) or project.get("site_id") != site_id or str(project.get("status") or "") == "complete":
+                continue
+            required = int((project.get("required_resources") or {}).get("bricks", 0) or 0)
+            need["bricks"] = need.get("bricks", 0) + max(0, required - int((project.get("staged_resources") or {}).get("bricks", 0) or 0))
+            for material, qty in self._typed_shortfall(project).items():
+                need[material] = need.get(material, 0) + qty
+        return {m: q - self.site_stock_of(site_id, m) for m, q in need.items() if q - self.site_stock_of(site_id, m) > 0}
+
+    def pile_accessible(self, pile_id):
+        """A pile can be taken from only when its site is reachable: Bin B (pile_c, beyond the bridge) needs the bridge built."""
+        pile = self.resource_nodes.get(pile_id)
+        if pile is None:
+            return False
+        if pile.site_id == "site_c":
+            return self.can_transport("site_b", "site_c")
+        return True
+
+    def material_piles(self, material):
+        """Accessible piles that currently hold at least one unit of ``material`` ('bricks' = the structural bulk)."""
+        if material in (None, "bricks"):
+            return [pid for pid, pile in self.resource_nodes.items() if int(pile.quantity or 0) > 0 and self.pile_accessible(pid)]
+        return [pid for pid, pile in self.resource_nodes.items() if int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) > 0 and self.pile_accessible(pid)]
+
+    def material_stock(self, material, *, accessible_only=False):
+        """Units of ``material`` left across all piles (or only those that can be taken from now)."""
+        return sum(int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0) for pid, pile in self.resource_nodes.items()
+                   if not accessible_only or self.pile_accessible(pid))
+
+    def cart_capacity(self):
+        return max(1, int(self.parameters.get("carry_capacity", 1) or 1))
+
+    def pile_holds(self, pile_id, material):
+        pile = self.resource_nodes.get(pile_id)
+        if pile is None:
+            return 0
+        if material in (None, "bricks"):
+            return int(self.site_resource_inventory.get(pile.site_id, 0) or 0)
+        return int(self.site_material_inventory.get(pile.site_id, {}).get(material, 0) or 0)
+
+    def cart_load(self, pile_id, project_id, requested=None):
+        """What one cart trip from ``pile_id`` picks up: the requested {material: units} (the Pilot's load), in the order given, capped by
+        the cart's capacity and what the pile holds. Without a request: the structural bricks the project still needs beyond what is
+        staged and already at its site. Read-only."""
+        capacity = self.cart_capacity()
+        project = self.projects.get(str(project_id or "")) or {}
+        if not requested:
+            required = int((project.get("required_resources") or {}).get("bricks", 0) or 0)
+            have = int((project.get("staged_resources") or {}).get("bricks", 0) or 0) + self.site_stock_of(project.get("site_id"), "bricks")
+            requested = {"bricks": max(0, required - have) if project else capacity}
+        load = {}
+        for material, qty in requested.items():
+            room = capacity - sum(load.values())
+            take = max(0, min(int(qty), room, self.pile_holds(pile_id, material)))
+            if take:
+                load[material] = take
+        return load
+
+    def trip_load(self, pile_id, project_id, material="bricks"):
+        """Single-material form of ``cart_load`` (units of ``material`` one trip picks up)."""
+        requested = None if material in (None, "bricks") else {material: int(self.outstanding_materials(project_id).get(material, 0) or 0)}
+        return int(self.cart_load(pile_id, project_id, requested).get(material or "bricks", 0))
+
+    def take_material_from_pile(self, pile_id, material, quantity=1):
+        if material in (None, "bricks"):
+            return self.take_from_pile(pile_id, quantity)
+        pile = self.resource_nodes.get(pile_id)
+        stock = self.site_material_inventory.get(pile.site_id, {}) if pile else {}
+        quantity = max(1, int(quantity))
+        if pile is None or not self.pile_accessible(pile_id) or int(stock.get(material, 0) or 0) < quantity:
+            return False
+        stock[material] -= quantity
+        return True
+
+    def return_material_to_pile(self, pile_id, material, quantity=1):
+        if material in (None, "bricks"):
+            return self.return_to_pile(pile_id, quantity)
+        pile = self.resource_nodes.get(pile_id)
+        if pile is None:
+            return False
+        stock = self.site_material_inventory.setdefault(pile.site_id, {})
+        stock[material] = int(stock.get(material, 0) or 0) + max(1, int(quantity))
+        return True
+
+    def step_material_need(self, project, component, option):
+        """Materials (whole 2x2-equivalent units) the build step ``component`` uses when built with ``option``. Empty = structural only."""
+        if not self.typed_materials or not isinstance(project, dict):
+            return {}
+        from modules.brick_inventory import materials_for
+
+        ptype = str(project.get("type") or "").strip().lower()
+        size = int(project.get("size_units", 1) or 1)
+        spec = self.specified_slot(ptype, component)
+        need = materials_for(self.option_materials, ptype, spec.slot_id, option, size) if (spec is not None and option is not None) else {}
+        if ptype in ("house", "housing") and component == "place_housing_floor" and project.get("vip_floor"):
+            for material, qty in materials_for(self.option_materials, "house", "vip_floor", "pink", size).items():
+                need[material] = need.get(material, 0) + qty
+        return need
+
+    def outstanding_materials(self, project_id):
+        """{material: units still to carry} for the option the project is waiting on (empty when nothing is pending)."""
+        project = self.projects.get(str(project_id or ""))
+        site = (project or {}).get("site_id")
+        return {m: q - self.site_stock_of(site, m) for m, q in self._typed_shortfall(project).items() if q - self.site_stock_of(site, m) > 0}
+
+    def _typed_shortfall(self, project):
+        pending = (project or {}).get("material_need") or {}
+        staged = (project or {}).get("staged_materials") or {}
+        return {m: q - int(staged.get(m, 0) or 0) for m, q in (pending.get("need") or {}).items() if q - int(staged.get(m, 0) or 0) > 0}
+
+    def deliver_material(self, project_id, material, quantity=1, source_pile_id=None):
+        """A carried load of a specific material arrives at the project. Accepted only while the project is waiting on it; units beyond
+        what it still needs go back to the pile they came from (a load is never lost)."""
+        project = self.projects.get(str(project_id or ""))
+        outstanding = int(self.outstanding_materials(project_id).get(material, 0))
+        if not isinstance(project, dict) or outstanding <= 0:
+            return False
+        quantity = max(1, int(quantity))
+        accepted = min(quantity, outstanding)
+        if quantity > accepted and source_pile_id:
+            self.return_material_to_pile(source_pile_id, material, quantity - accepted)
+        staged = project.setdefault("staged_materials", {})
+        staged[material] = int(staged.get(material, 0) or 0) + accepted
+        self.update_project_provenance(project_id, event="project_materials_staged", sim_time=None)
+        return True
+
+    def missing_materials_for_option(self, project_id, slot_id, option):
+        """Read the materials a (re)build of ``slot_id`` with ``option`` still lacks at the project; records them as the project's
+        material_need when something is missing. Consumes nothing."""
+        project = self.projects.get(str(project_id or ""))
+        spec = next((sp for _step, sp in self.project_slots(project) if sp.slot_id == slot_id), None) if isinstance(project, dict) else None
+        if spec is None:
+            return {}
+        need = self.step_material_need(project, spec.component, option)
+        staged = project.get("staged_materials") or {}
+        returned = (project.get("slot_materials") or {}).get(slot_id) or {}  # a rework puts the removed bricks back first
+        site = project.get("site_id")
+        have = {m: int(staged.get(m, 0) or 0) + self.site_stock_of(site, m) + int(returned.get(m, 0) or 0) for m in need}
+        missing = {m: q - have[m] for m, q in need.items() if have[m] < q}
+        if missing:
+            project["material_need"] = {"component": spec.component, "slot_id": slot_id, "option": option, "need": dict(need)}
+        return missing
+
+    def _claim_step_materials(self, project, component, option, *, slot_id=None):
+        """Consume the step's materials from what is staged at the project, or record what is still needed. Returns the missing map."""
+        need = self.step_material_need(project, component, option)
+        if not need:
+            return {}
+        staged = project.setdefault("staged_materials", {})
+        for material, qty in need.items():  # the builder takes what the site's construction zone holds
+            short = qty - int(staged.get(material, 0) or 0)
+            if short > 0:
+                staged[material] = int(staged.get(material, 0) or 0) + self._draw_from_site(project.get("site_id"), material, short)
+        missing = {m: q - int(staged.get(m, 0) or 0) for m, q in need.items() if int(staged.get(m, 0) or 0) < q}
+        if missing:
+            project["material_need"] = {"component": component, "slot_id": slot_id, "option": option, "need": dict(need)}
+            return missing
+        for material, qty in need.items():
+            staged[material] = int(staged.get(material, 0) or 0) - qty
+        used = project.setdefault("materials_used", {})
+        for material, qty in need.items():
+            used[material] = int(used.get(material, 0) or 0) + qty
+        if slot_id:
+            project.setdefault("slot_materials", {})[slot_id] = dict(need)
+        project["material_need"] = None
+        return {}
+
+    def _return_slot_materials(self, project, slot_id):
+        """Rework removes the slot's previous bricks; they go back to the site's construction-zone stock."""
+        removed = (project.get("slot_materials") or {}).pop(slot_id, None) or {}
+        stock = self.site_stock.setdefault(project.get("site_id"), {})
+        used = project.setdefault("materials_used", {})
+        for material, qty in removed.items():
+            stock[material] = int(stock.get(material, 0) or 0) + int(qty)
+            used[material] = int(used.get(material, 0) or 0) - int(qty)
+        return removed
+
+    def materials_summary(self):
+        used = {}
+        for project in self.projects.values():
+            for material, qty in ((project or {}).get("materials_used") or {}).items():
+                used[material] = used.get(material, 0) + int(qty)
+        staged = {}
+        for project in self.projects.values():
+            for material, qty in ((project or {}).get("staged_materials") or {}).items():
+                if int(qty):
+                    staged[material] = staged.get(material, 0) + int(qty)
+        return {"typed_materials": self.typed_materials, "initial": self.initial_material_inventory, "remaining": {s: dict(v) for s, v in self.site_material_inventory.items()}, "used": used, "staged_unused": staged, "site_stock": {s: {m: q for m, q in v.items() if q} for s, v in self.site_stock.items()}}
+
+    def create_project(self, site_id, structure_type=None, *, template=None, target_id=None, author="system", project_id_override=None, size_units=None, vip_floor=False):
         site = self.sites.get(site_id)
         if not site:
             return None, "unknown_site"
@@ -283,6 +544,11 @@ class ConstructionManager:
             return project_id, "exists"
         expected_rules = self._normalize_rule_references(template.get("expected_rules", []))
         required = max(1, int(template.get("required", 1)))
+        size_key = self.SIZED_TYPES.get(resolved_structure_type)
+        size = min(max(1, int(size_units or 1)), max(1, int(self.parameters.get("max_size_units", 12) or 12))) if size_key else 1
+        if size_key and size > 1:
+            # Provisional (task package v2 spec, section 4): each extra floor / soil unit adds perimeter and ceiling bricks.
+            required += (size - 1) * max(0, int(self.parameters.get("size_cost_per_extra_unit", 5)))
         canonical_target_id = str(target_id or self.SITE_TO_BUILD_TARGET.get(site_id, ""))
         support_requirements = self._default_support_requirements(resolved_structure_type)
         support_counts = {support_type: 0 for support_type in support_requirements}
@@ -349,7 +615,15 @@ class ConstructionManager:
             "specification": {},
             "specification_log": [],
             "observed_validation_feedback": None,
+            "size_units": size,
+            "staged_materials": {},
+            "materials_used": {},
+            "material_need": None,
         }
+        if size_key:
+            project[size_key] = size
+        if resolved_structure_type in ("house", "housing"):
+            project["vip_floor"] = bool(vip_floor)
         project["validation_discussion"] = self._default_validation_discussion(project)
         self.projects[project_id] = project
         return project_id, "created"
@@ -458,7 +732,7 @@ class ConstructionManager:
                     )
         return options
 
-    def start_new_project(self, target, structure_type, *, author="system"):
+    def start_new_project(self, target, structure_type, *, author="system", size_units=None, vip_floor=False):
         """Committed creation of a project of an explicit structure type: (project_id, status).
 
         The only runtime creation path for Pilot-started structures. Re-checks legality; never defaults the type.
@@ -466,7 +740,7 @@ class ConstructionManager:
         legal, blockers, site_id = self.check_start(target, structure_type)
         if not legal:
             return None, blockers[0]
-        return self.create_project(site_id, str(structure_type).strip().lower(), author=author)
+        return self.create_project(site_id, str(structure_type).strip().lower(), author=author, size_units=size_units, vip_floor=vip_floor)
 
     def find_buildable_site_for_structure(self, structure_type):
         del structure_type
@@ -754,23 +1028,39 @@ class ConstructionManager:
             project["correct"] = bool(self.structural_assessment(project)["valid"])
         return project.get("correct", True)
 
-    def assess_validation(self, project_id, held_element_ids):
+    def assess_validation(self, project_id, held_element_ids, belief_variants=None):
         """What one validation observes. Truth (structural validity) is separate from what the validator can ASSESS with the DIK it holds:
-        a violation is observable only for slots whose requirement the validator holds; the others are reported as 'cannot assess'."""
+        a violation is observable only for slots whose requirement the validator holds; the others are reported as 'cannot assess'.
+
+        ``belief_variants`` ({element_id: variant}, modules/dik_error.py) are requirement elements the validator holds a WRONG version of.
+        For a slot judged with a wrong version the validator compares the realized option with what its own beliefs allow, so it can
+        report a violation on a compliant feature or pass a non-compliant one. Without wrong versions (the default) nothing changes."""
         project = self.projects.get(str(project_id or ""))
         held = set(held_element_ids or [])
+        variants = {k: v for k, v in dict(belief_variants or {}).items() if v}
         if not isinstance(project, dict):
             return {"structural_valid": False, "observed_violations": [], "cannot_assess": [], "slots": 0}
         truth = self.structural_assessment(project)
         observed, cannot = [], []
+        judged_violations = set(truth["violations"])  # without wrong versions the verdict is the truth (unchanged behaviour)
         for _step, spec in self.project_slots(project):
             if any(eid in held for eid in spec.requirement_elements):
-                if spec.slot_id in truth["violations"] or spec.slot_id in truth["unspecified"]:
+                entry = (project.get("specification") or {}).get(spec.slot_id)
+                if entry is not None and any(eid in held and variants.get(eid) for eid in spec.requirement_elements):
+                    if entry.get("realized") not in spec.options_consistent_with(held, variants):
+                        observed.append(spec.slot_id)
+                        judged_violations.add(spec.slot_id)
+                    else:
+                        judged_violations.discard(spec.slot_id)
+                elif spec.slot_id in truth["violations"] or spec.slot_id in truth["unspecified"]:
                     observed.append(spec.slot_id)
             else:
                 cannot.append(spec.slot_id)
-        return {"structural_valid": bool(project.get("correct", True)) if not self.has_specification(project) else bool(truth["valid"]),
-                "observed_violations": observed, "cannot_assess": cannot, "slots": len(self.project_slots(project))}
+        structural_valid = bool(project.get("correct", True)) if not self.has_specification(project) else bool(truth["valid"])
+        result = {"structural_valid": structural_valid, "observed_violations": observed, "cannot_assess": cannot, "slots": len(self.project_slots(project))}
+        if variants:
+            result["judged_valid"] = structural_valid if not self.has_specification(project) else not judged_violations
+        return result
 
     def record_validation_observation(self, project_id, *, actor, sim_time, passed, assessment, support_missing=None):
         """The team-visible outcome of a validation attempt (the observation, not the world truth behind it)."""
@@ -790,6 +1080,13 @@ class ConstructionManager:
         project = self.projects.get(str(project_id or ""))
         if not isinstance(project, dict) or not project.get("started"):
             return None
+        spec = next((sp for _step, sp in self.project_slots(project) if sp.slot_id == slot_id), None)
+        if spec is not None and self.missing_materials_for_option(project_id, slot_id, intended):
+            return None  # rework needs the new option's materials first (project["material_need"] says which)
+        if spec is not None:
+            self._return_slot_materials(project, slot_id)
+            if self._claim_step_materials(project, spec.component, intended, slot_id=slot_id):
+                return None
         record = self.realize_specification(project_id, slot_id=slot_id, intended=intended, realized=realized, slipped=slipped, fidelity=fidelity, actor=actor, sim_time=sim_time, episode=episode, repair=True)
         feedback = project.get("observed_validation_feedback")
         if isinstance(feedback, dict):
@@ -807,8 +1104,8 @@ class ConstructionManager:
     def _project_component_templates(self, project):
         structure_type = str((project or {}).get("type") or "").strip().lower()
         templates = {
-            "house": ["place_housing_floor", "place_housing_wall_or_ceiling", "place_airlock"],
-            "housing": ["place_housing_floor", "place_housing_wall_or_ceiling", "place_airlock"],
+            "house": ["place_housing_floor", "place_housing_wall_or_ceiling", "place_housing_roof", "place_airlock"],
+            "housing": ["place_housing_floor", "place_housing_wall_or_ceiling", "place_housing_roof", "place_airlock"],
             "greenhouse": ["place_greenhouse_soil", "place_greenhouse_cover", "place_food_connector"],
             "water_generator": ["place_water_generator_foundation", "place_water_generator_body", "cap_water_generator", "place_water_connector"],
             "food_connector": ["place_food_connector_base", "seal_food_connector"],
@@ -1122,7 +1419,7 @@ class ConstructionManager:
         """Committed pickup: bricks leave the pile when taken, so two agents cannot hold the same brick."""
         pile = self.resource_nodes.get(pile_id)
         quantity = max(1, int(quantity))
-        if pile is None:
+        if pile is None or not self.pile_accessible(pile_id):
             return False
         if self.site_resource_inventory.get(pile.site_id, 0) < quantity:
             self._sync_pile_quantity(pile)
@@ -1149,8 +1446,10 @@ class ConstructionManager:
             required = int(project["required_resources"].get("bricks", 0) or 0)
             delivered = int(project["delivered_resources"].get("bricks", 0) or 0)
             staged = int(project.get("staged_resources", {}).get("bricks", 0) or 0)
-            project["resource_complete"] = required > 0 and delivered >= required
-            project["build_ready"] = required > 0 and staged >= required
+            site_bricks = self.site_stock_of(project.get("site_id"), "bricks") if hasattr(self, "site_stock") else 0
+            # bricks already in the site's construction zone count: the builder takes them when building (shared by the site's projects)
+            project["resource_complete"] = required > 0 and delivered + site_bricks >= required
+            project["build_ready"] = required > 0 and staged + site_bricks >= required
             project["structurally_complete"] = self._project_physical_completeness(project)
             self.recompute_support_status(project.get("id"))
             self._recompute_project_progress(project)
@@ -1241,7 +1540,7 @@ class ConstructionManager:
         return True, "started"
 
 # Resource delivery updates inventory readiness, but does not imply structural or epistemic completion.
-    def deliver_resource(self, project_id, resource_type, quantity=1, from_carried=False):
+    def deliver_resource(self, project_id, resource_type, quantity=1, from_carried=False, source_pile_id=None):
         resolved_id = self.resolve_project_id(project_id, create_if_missing=True)
         project = self.projects.get(resolved_id)
         if not project or resource_type != "bricks":
@@ -1254,6 +1553,8 @@ class ConstructionManager:
         required = int(project["required_resources"].get(resource_type, 0) or 0)
         current = int(project["delivered_resources"].get(resource_type, 0) or 0)
         delivered_next = min(required, current + int(quantity))
+        if from_carried and source_pile_id and current + int(quantity) > delivered_next:
+            self.return_to_pile(source_pile_id, current + int(quantity) - delivered_next)  # the part of a load the project no longer needs
         project["delivered_resources"][resource_type] = delivered_next
         staged_state = dict(project.get("staged_resources") or {})
         staged_state[resource_type] = min(required, int(staged_state.get(resource_type, 0) or 0) + int(quantity))
@@ -1272,6 +1573,8 @@ class ConstructionManager:
         started, reason = self.start_project(resolved_id)
         if not started:
             return False, reason, None
+        if self._draw_bricks_for_project(project):
+            self.update()
         if not bool(project.get("build_ready", False)):
             return False, "materials_not_staged", None
         steps = list(project.get("build_steps") or [])
@@ -1290,6 +1593,10 @@ class ConstructionManager:
                 return False, "specification_required", None
             if str(intended_option) not in spec.options or (realized_option is not None and str(realized_option) not in spec.options):
                 return False, "design_option_not_offered", None
+        # Materials follow the INTENDED option (what was fetched); a slip changes how it is realized, not what was carried.
+        if self._claim_step_materials(project, step.get("component"), None if intended_option is None else str(intended_option), slot_id=spec.slot_id if spec else None):
+            self.update_project_provenance(resolved_id, event="project_materials_needed", actor=actor, sim_time=sim_time)
+            return False, "materials_needed", None
         step["completed"] = True
         step["completed_at"] = sim_time
         step["completed_by"] = actor
@@ -1642,7 +1949,7 @@ class ConstructionManager:
                 self._support_model_cache[task_id] = load_support_model(task_id)
             except FileNotFoundError:
                 self._support_model_cache[task_id] = None
-        model = self._support_model_cache[task_id]
+        model = getattr(self, "run_support_model", None) or self._support_model_cache[task_id]
         a, b = str(type_a or "").strip().lower(), str(type_b or "").strip().lower()
         if model is None:  # task package without a support model: previous endpoint rule
             expected_pair = {"house", "housing", "water_generator"} if support_type == "water" else {"house", "housing", "greenhouse"}
