@@ -14,6 +14,7 @@ Added Dec 7, 2026. Code: `modules/build_space.py` (layout), `modules/colony_view
 | Ports on one structure are at least 4 studs apart (a 4 x 4 water generator has 4 ports) | Task Design: "endpoints ... at least 4 studs away from each other" | `endpoint_spacing_studs` |
 | A run of L studs uses ceil(L / 4) units of the connector's colour (dark green = `food_line`, dark blue = `water_line`, other = structural bricks). Taken from the endpoints' site stock first, then any reachable pile. Not enough: the link is not legal (`connector_run_materials_insufficient`) | 1 unit = a 1x4 = 4 studs, as in `brick_inventory.py` | `studs_per_line_unit`, `link_run_cost` |
 | Size cap: houses and greenhouses at most 6 floor / soil units (was 12) | Rhyse, Dec 7, 2026 | `max_size_units` (task condition) |
+| Connector stock 1.5x the printout: dark blue 24 + 12, dark green 12 | Rhyse, Dec 7, 2026 (runs cost bricks, so the printout stock ran out) | `default_material_stock` |
 
 `"build_space": {"enabled": false}` turns all of this off and restores the earlier behaviour. Run cost is charged only with the typed inventory (task package v2).
 
