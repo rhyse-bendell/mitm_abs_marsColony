@@ -50,16 +50,26 @@ class SlotSpec:
                 return ruled_out
         return frozenset(self.options) - self.compliant  # a fully specifying element
 
-    def options_consistent_with(self, held_element_ids) -> Tuple[str, ...]:
-        """Offered options not ruled out by any held element, in menu order (all options when nothing relevant is held)."""
+    def options_consistent_with(self, held_element_ids, belief_variants=None) -> Tuple[str, ...]:
+        """Offered options not ruled out by any held element, in menu order (all options when nothing relevant is held).
+
+        ``belief_variants`` ({element_id: variant}) marks held elements the holder holds a WRONG version of (modules/dik_error.py): such an
+        element rules out every option except the non-compliant one it recalls. Empty/None (the default) = every held element is correct.
+        Correct and wrong elements about the same slot can leave nothing consistent: the holder's own beliefs contradict each other."""
         ruled_out = set()
+        variants = belief_variants or {}
         for eid in set(held_element_ids):
-            ruled_out |= self.ruled_out_by(eid)
+            if variants.get(eid):
+                from modules.dik_error import slot_options_ruled_out
+
+                ruled_out |= slot_options_ruled_out(self, eid, variants[eid])
+            else:
+                ruled_out |= self.ruled_out_by(eid)
         return tuple(o for o in self.options if o not in ruled_out)
 
-    def requirement_justified(self, held_element_ids) -> bool:
+    def requirement_justified(self, held_element_ids, belief_variants=None) -> bool:
         """True when the held elements, together, leave only compliant options."""
-        consistent = self.options_consistent_with(held_element_ids)
+        consistent = self.options_consistent_with(held_element_ids, belief_variants)
         return bool(consistent) and set(consistent) <= self.compliant
 
 

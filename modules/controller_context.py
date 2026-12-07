@@ -88,6 +88,7 @@ def build_canonical_context(packet, *, agent_id: str, role: str, controller_type
             "data": list(cog.get("data_summary") or []),
             "information": list(cog.get("information_summary") or []),
             "knowledge": list(cog.get("knowledge_summary") or []),
+            **({"variants": dict(cog.get("belief_variants"))} if cog.get("belief_variants") else {}),
         },
         "known_gaps": list(cog.get("known_gaps") or []),
         "communications_and_artifacts": {

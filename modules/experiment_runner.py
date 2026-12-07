@@ -108,6 +108,7 @@ def main(argv=None) -> int:
     parser.add_argument("--set", action="append", default=[], metavar="CONSTITUENT=VALUE", help="explicit constituent override (repeatable)")
     parser.add_argument("--condition-json", default=None, help="JSON file with experimental_settings (CLI flags are applied on top)")
     parser.add_argument("--task-condition", default=None, help="JSON file (or inline JSON) of task-condition overrides: phases / capacity / resources (see config/tasks/mars_colony/task_condition.json)")
+    parser.add_argument("--dik-error", default=None, help='JSON file (or inline JSON) of DIK error rates, e.g. {"source_misread_rate": 0.05, "memory_corruption_rate_per_min": 0.01, "transmission_error_rate": 0.05, "encoding_error_rate": 0.05}; all default to 0 (see modules/dik_error.py)')
     parser.add_argument("--profile-mode", default=None, help="broad_legacy (default) or compact_panel: how residual mechanisms are set")
     parser.add_argument("--backend", default="rule_brain")
     parser.add_argument("--controller", action="append", default=[], metavar="ROLE=TYPE", help="per-agent controller, e.g. --controller Botanist=procedural_baseline (repeatable)")
@@ -127,6 +128,9 @@ def main(argv=None) -> int:
     if args.task_condition:
         raw = args.task_condition.strip()
         settings["task_condition"] = json.loads(raw if raw.startswith("{") else Path(raw).read_text(encoding="utf-8"))
+    if args.dik_error:
+        raw = args.dik_error.strip()
+        settings["dik_error"] = json.loads(raw if raw.startswith("{") else Path(raw).read_text(encoding="utf-8"))
     from modules.controller_spec import parse_cli_assignments
 
     controllers = {**dict(settings.get("controller_assignments") or {}), **parse_cli_assignments(args.controller)}

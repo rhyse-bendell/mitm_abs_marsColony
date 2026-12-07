@@ -29,6 +29,7 @@ class TeamArtifact:
     consulted_by: List[str] = field(default_factory=list)
     carried_information: List[Any] = field(default_factory=list)  # Information objects the author held and externalized
     carried_rules: List[str] = field(default_factory=list)  # canonical rule ids the author held and externalized (consultation can transfer them)
+    carried_variants: Dict[str, int] = field(default_factory=dict)  # wrong versions written on the artifact (modules/dik_error.py); empty = all correct
 
 
 @dataclass

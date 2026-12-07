@@ -36,10 +36,23 @@ Canonical panel definition: [experimental_profile.json](../config/experimental/e
 | DIK push | Unsolicited provision opportunities, attempts, success and acquired DIK |
 | DIK request | Recognized gaps, routed requests, answerability and uptake |
 | Externalization | Workspace-gap opportunities, proposals, distinct versions, no-ops, consultations and uptake |
-| Memory reliability | Seeded retention of acquired data/information; forgetting, reacquisition and retained elements (not false memory or derived-rule forgetting) |
+| Memory reliability | Seeded retention of acquired data/information; forgetting, reacquisition and retained elements (not derived-rule forgetting; wrong beliefs are the separate DIK error rates below) |
 | Coordination | Plan proposal, explicit support, commitment, legitimate adoption, assigned task-level progress and deviations |
 | Backup | Legal other-role/shared-infrastructure work with observable need; current proxy is noisy and needs further validation |
 | Task execution efficiency | Action-duration hooks; time per action, not knowledge or strategy quality |
+
+## DIK errors (wrong beliefs)
+
+Run-level rates in `experimental_settings["dik_error"]` (CLI `--dik-error '{...}'`), all 0 by default; at 0 a run is identical to one without the setting. Defined in [dik_error.py](../modules/dik_error.py).
+
+| Rate | Route | Witness |
+|---|---|---|
+| `source_misread_rate` | Reading a brief or a team artifact encodes a wrong version | `dik_error_introduced` route `source_misread` |
+| `memory_corruption_rate_per_min` | A correctly held element turns wrong while held (per element per minute) | route `memory_corruption` |
+| `transmission_error_rate` | A sender delivers (or writes on an artifact) a wrong version of something it holds correctly | route `transmission_error` |
+| `encoding_error_rate` | A receiver encodes a wrong version of a correct delivery | route `encoding_error` |
+
+Wrong beliefs also spread without a new error (`received_wrong_version`, `artifact_wrong_version`, `derived_from_wrong_input`). Forgetting stays the per-agent `memory_reliability` constituent. A wrong version of a requirement element makes the holder choose, and judge at validation, by one non-compliant option it "recalls". Detection: a conflicting version received, contradictory beliefs about one slot, or disagreement with a teammate's validation observation (`dik_belief_conflict_detected`, `dik_belief_contested`); repair by re-reading a source, re-deriving, or adopting the owner role's version (`dik_belief_revised`, `dik_belief_contest_resolved`). `final_measures.json -> dik_error` reports team accuracy separately from team agreement, plus elements agreed on in a wrong version. Only the Procedural Pilot's design choice reads wrong beliefs; an LLM Pilot sees element ids only, so its choices are not yet affected (its validations and what it passes on are).
 
 `broad_legacy` is the default; `compact_panel` freezes seven residual mechanisms at 0.5. Neutral comparison explicitly uses both gestalts at 0.5; memory default is 1.0, not 0.5. Values resolve once: defaults → gestalt generation → constituent overrides (replace) → explicit logged low-level compatibility overrides. All coefficients/hazards are hypothesized. Some choice effects are implemented in the Procedural policy rather than guaranteed behavior of an LLM controller: establish manipulation fidelity separately for each controller, do not assert equivalence.
 
