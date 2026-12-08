@@ -89,7 +89,13 @@ def _defaults(task_model, support_model: Dict[str, Any], construction_parameters
         "generator_max_structures": water.get("max_supported_structures_per_generator"),
     }
     resources = {k: construction_parameters.get(k) for k in RESOURCE_KEYS if k in construction_parameters}
-    return {"phases": phases, "capacity": capacity, "resources": resources, "materials": _material_defaults(task_model)}
+    materials = _material_defaults(task_model)
+    # Package-level stock adjustments over the printout (construction_parameters.json -> default_material_stock), e.g. extra connector
+    # bricks because link runs cost bricks by length (modules/build_space.py). A run's task_condition.materials.stock still overrides.
+    for pile_id, mats in (construction_parameters.get("default_material_stock") or {}).items():
+        if pile_id in (materials.get("stock") or {}):
+            materials["stock"][pile_id].update({m: int(q) for m, q in mats.items()})
+    return {"phases": phases, "capacity": capacity, "resources": resources, "materials": materials}
 
 
 def _material_defaults(task_model) -> Dict[str, Any]:

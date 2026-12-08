@@ -3,21 +3,21 @@
     "description": "Sharing low x bricks scarce; all roles Procedural",
     "factor": "sharing=low|bricks=scarce",
     "constituent_overrides": {
-      "dik_push_propensity": 0.2,
-      "dik_request_propensity": 0.2,
-      "externalization_propensity": 0.2
+      "dik_push_propensity": 0.35,
+      "dik_request_propensity": 0.35,
+      "externalization_propensity": 0.35
     },
-    "level": 0.2
+    "level": 0.35
   },
   "P_low_abundant": {
     "description": "Sharing low x bricks abundant; all roles Procedural",
     "factor": "sharing=low|bricks=abundant",
     "constituent_overrides": {
-      "dik_push_propensity": 0.2,
-      "dik_request_propensity": 0.2,
-      "externalization_propensity": 0.2
+      "dik_push_propensity": 0.35,
+      "dik_request_propensity": 0.35,
+      "externalization_propensity": 0.35
     },
-    "level": 0.2,
+    "level": 0.35,
     "task_condition": {
       "materials": {
         "stock": {
@@ -101,9 +101,9 @@
     "per_agent": {
       "Architect": {
         "constituent_overrides": {
-          "dik_push_propensity": 0.2,
-          "dik_request_propensity": 0.2,
-          "externalization_propensity": 0.2
+          "dik_push_propensity": 0.35,
+          "dik_request_propensity": 0.35,
+          "externalization_propensity": 0.35
         }
       },
       "Engineer": {
@@ -129,9 +129,9 @@
     "per_agent": {
       "Architect": {
         "constituent_overrides": {
-          "dik_push_propensity": 0.2,
-          "dik_request_propensity": 0.2,
-          "externalization_propensity": 0.2
+          "dik_push_propensity": 0.35,
+          "dik_request_propensity": 0.35,
+          "externalization_propensity": 0.35
         }
       },
       "Engineer": {

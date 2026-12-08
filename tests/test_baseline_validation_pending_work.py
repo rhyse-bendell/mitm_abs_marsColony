@@ -261,6 +261,9 @@ def test_execution_still_blocks_a_validation_that_is_not_ready(sim):
 # --------------------------------------------------------------------------- seeded end-to-end
 
 
+# A full 900 s seeded run: ~100 s alone, but CI runs it beside other tests on every core and the 300 s default timed out once the
+# connector-run cost changed the trajectory (more events, more readiness checks; build-space code itself is ~3% of the run).
+@pytest.mark.timeout(900)
 def test_seeded_baseline_run_validates_built_projects_instead_of_waiting():
     random.seed(0)
     with tempfile.TemporaryDirectory() as tmp:

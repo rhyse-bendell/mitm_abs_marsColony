@@ -407,7 +407,7 @@ class BrainContextBuilder:
                 if option["structure_type"] in sized:
                     # Size is the Pilot's to set (action_args.size_units; default 1). Larger structures need more bricks. When this agent's
                     # own DIK justifies a size (held targets and capacities, minus structures already started), the offer carries it.
-                    start[sized[option["structure_type"]] + "_allowed"] = [1, int(environment.construction.parameters.get("max_size_units", 12) or 12)]
+                    start[sized[option["structure_type"]] + "_allowed"] = [1, int(environment.construction.parameters.get("max_size_units", 6) or 6)]
                     size = demand_sizes.get("greenhouse" if option["structure_type"] == "greenhouse" else "house")
                     if size and size > 1:
                         start = {**start, "action_args": {**start["action_args"], "size_units": str(size)}, "demand_size_units": size}
@@ -684,7 +684,7 @@ class BrainContextBuilder:
         if "D_SHARED_PHASE2_TARGET" in held and "phase2" in phases:
             civ += int(phases["phase2"]["civilians"]); vip += int(phases["phase2"]["VIPs"])
         projects = [p for p in environment.construction.projects.values() if isinstance(p, dict)]
-        cap = int(environment.construction.parameters.get("max_size_units", 12) or 12)
+        cap = int(environment.construction.parameters.get("max_size_units", 6) or 6)
         sizes = {}
         if "D_ARCH_CAPACITY_PER_2X2" in held and (civ or vip):
             houses = [p for p in projects if str(p.get("type")) in ("house", "housing")]

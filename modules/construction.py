@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import logging
 from typing import Dict, List, Optional, Tuple
 
+from modules.build_space import footprint_size
 from modules.task_model import normalize_rule_token
 
 
@@ -70,6 +71,7 @@ class ConstructionManager:
         "site_c_capacity": 16,
         "move_time_per_unit": 4,
         "carry_capacity": 1,
+        "max_size_units": 6,
     }
     STRUCTURE_STYLE_MAP = {
         "house": {"symbol": "square", "color": "#c6362f"},
@@ -127,6 +129,12 @@ class ConstructionManager:
         self._init_typed_materials(getattr(task_model, "base_path", None) if task_model is not None else None)
         self._project_counters: Dict[Tuple[str, str], int] = {}
         self._warned_legacy_targets = set()
+        # Bounded build space + 3-D brick layout (modules/build_space.py). 'build_space': {"enabled": false} turns it off.
+        from modules.build_space import ColonyLayout
+
+        space = self.parameters.get("build_space")
+        enabled = space is not False and not (isinstance(space, dict) and space.get("enabled") is False)
+        self.layout = ColonyLayout(space if isinstance(space, dict) else None, site_ids={sid for sid, site in self.sites.items() if site.capacity > 0}) if enabled else None
 
         self.projects = {}
         self.update()
@@ -545,7 +553,14 @@ class ConstructionManager:
         expected_rules = self._normalize_rule_references(template.get("expected_rules", []))
         required = max(1, int(template.get("required", 1)))
         size_key = self.SIZED_TYPES.get(resolved_structure_type)
-        size = min(max(1, int(size_units or 1)), max(1, int(self.parameters.get("max_size_units", 12) or 12))) if size_key else 1
+        size = min(max(1, int(size_units or 1)), max(1, int(self.parameters.get("max_size_units", 6) or 6))) if size_key else 1
+        space_clamped_from = None
+        if self.layout is not None and self.layout.bounded(site_id) and footprint_size(resolved_structure_type, size) is not None:
+            fit = self.layout.largest_fitting_size(site_id, resolved_structure_type, size)
+            if fit <= 0:
+                return None, "site_space_exhausted"
+            if fit < size:  # the plate has room only for a smaller structure: it is built at the largest size that fits
+                space_clamped_from, size = size, fit
         if size_key and size > 1:
             # Provisional (task package v2 spec, section 4): each extra floor / soil unit adds perimeter and ceiling bricks.
             required += (size - 1) * max(0, int(self.parameters.get("size_cost_per_extra_unit", 5)))
@@ -624,6 +639,10 @@ class ConstructionManager:
             project[size_key] = size
         if resolved_structure_type in ("house", "housing"):
             project["vip_floor"] = bool(vip_floor)
+        if self.layout is not None:
+            project["footprint"] = self.layout.reserve(project_id, site_id, resolved_structure_type, size)
+            if space_clamped_from is not None:
+                project["size_clamped_by_space_from"] = space_clamped_from
         project["validation_discussion"] = self._default_validation_discussion(project)
         self.projects[project_id] = project
         return project_id, "created"
@@ -712,6 +731,9 @@ class ConstructionManager:
             blockers.append("site_locked_by_bridge" if self.site_definitions.get(site_id, {}).get("buildable_when_bridge_complete") else "site_not_buildable")
         elif len(self._site_project_ids(site_id)) >= self.sites[site_id].capacity:
             blockers.append("site_capacity_reached")
+        elif self.layout is not None and self.layout.bounded(site_id) and footprint_size(stype, 1) is not None \
+                and self.layout.largest_fitting_size(site_id, stype, 1) <= 0:
+            blockers.append("site_space_exhausted")
         return not blockers, blockers, site_id
 
     def list_start_options(self):
@@ -1007,6 +1029,8 @@ class ConstructionManager:
         project.setdefault("specification_log", []).append(dict(record))
         self.derive_structural_validity(project)
         self.update_project_provenance(project_id, event="specification_realized" if not repair else "specification_reworked", actor=actor, sim_time=sim_time)
+        if self.layout is not None:
+            self.layout.refresh_project(project, sim_time)
         return record
 
     def structural_assessment(self, project):
@@ -1627,6 +1651,8 @@ class ConstructionManager:
             sim_time=sim_time,
         )
         self.update_project_provenance(resolved_id, event="project_build_step_completed", actor=actor, sim_time=sim_time)
+        if self.layout is not None:
+            self.layout.refresh_project(project, sim_time)
         return True, "build_step_completed", dict(step)
 
     def _record_build_step_externalization(self, project_id, *, step_component, actor=None, sim_time=None):
@@ -1987,6 +2013,9 @@ class ConstructionManager:
         pair = {start_id, end_id}
         if any(c.get("connection_type") == support_type and {c.get("from_project_id"), c.get("to_project_id")} == pair for c in self.connectors):
             return False, "already_connected"  # one physical direct connection counts once (it never inflates a house support count)
+        run, run_blocker = self._plan_link_run(connector, start_id, end_id)
+        if run_blocker:
+            return False, run_blocker
         links = connector.setdefault("connections", [])
         link_payload = {
             "connection_id": f"{connector_id}:link:{len(links)+1}",
@@ -1999,6 +2028,14 @@ class ConstructionManager:
             "added_by": actor,
             "added_at": sim_time,
         }
+        if run is not None:
+            plan, material, colour, charged = run
+            if charged:
+                self._draw_run_material(material, plan["run_units"], [start_project.get("site_id"), end_project.get("site_id")])
+                used = connector.setdefault("materials_used", {})
+                used[material] = int(used.get(material, 0) or 0) + int(plan["run_units"])
+            self.layout.commit_link(plan, link_id=link_payload["connection_id"], connector_project_id=connector_id, material=material, colour=colour, sim_time=sim_time)
+            link_payload.update({"run_studs": plan["run_studs"], "run_units": plan["run_units"] if charged else 0, "run_material": material})
         links.append(link_payload)
         self.connectors.append({"connector_project_id": connector_id, **link_payload})
         start_project.setdefault("connections", []).append({"via_connector_project_id": connector_id, **link_payload})
@@ -2085,9 +2122,51 @@ class ConstructionManager:
             if link.get("connection_type") == support_type and {link.get("from_project_id"), link.get("to_project_id")} == pair:
                 blockers.append("already_connected")
                 break
+        if not blockers:
+            _plan, run_blocker = self._plan_link_run(connector, start_id, end_id)
+            if run_blocker:
+                blockers.append(run_blocker)
         return not blockers, blockers
 
     CONNECTOR_TYPES = ("food_connector", "water_connector")
+
+    def _plan_link_run(self, connector, start_id, end_id):
+        """Read-only. ((plan, material, colour, charged) or None, blocker or None) for the connector run between two structures.
+
+        The run is laid on the ground from an endpoint on one structure to an endpoint on the other (modules/build_space.py); it uses
+        ceil(run studs / 4) units of the connector's material. Those come from the endpoints' site stock first, then from any reachable
+        pile (fetching them is not modelled as separate cart trips). Charged only with the typed inventory (task package v2)."""
+        if self.layout is None:
+            return None, None
+        plan, blocker = self.layout.plan_link(start_id, end_id)
+        if plan is None:
+            return None, blocker
+        ctype = str(connector.get("type") or "").strip().lower()
+        slot = "food_connector_colour" if ctype == "food_connector" else "water_connector_colour"
+        from modules.build_space import DEFAULT_RUN_COLOUR, RUN_MATERIAL
+
+        colour = ((connector.get("specification") or {}).get(slot) or {}).get("realized") or DEFAULT_RUN_COLOUR.get(ctype, "dark_blue")
+        material = RUN_MATERIAL.get(colour, "bricks")
+        charged = bool(self.typed_materials and self.layout.params.get("link_run_cost", True))
+        if charged:
+            sites = {self.projects[start_id].get("site_id"), self.projects[end_id].get("site_id")}
+            have = sum(self.site_stock_of(s, material) for s in sites if s)
+            have += sum(self.pile_holds(pid, material) for pid in self.resource_nodes if self.pile_accessible(pid))
+            if have < plan["run_units"]:
+                return None, "connector_run_materials_insufficient"
+        return (plan, material, colour, charged), None
+
+    def _draw_run_material(self, material, units, sites):
+        left = int(units)
+        for site in dict.fromkeys(s for s in sites if s):
+            left -= self._draw_from_site(site, material, left)
+        for pid in sorted(self.resource_nodes):
+            if left <= 0:
+                break
+            take = min(left, self.pile_holds(pid, material)) if self.pile_accessible(pid) else 0
+            if take > 0 and self.take_material_from_pile(pid, material, take):
+                left -= take
+        return int(units) - left
 
     def valid_connector_links(self, project):
         """The connector project's link entries that are real direct connections: both endpoint structures exist and the endpoint kinds are legal for this
@@ -2354,6 +2433,8 @@ class ConstructionManager:
             return False
         bridge.delivered_resources = min(bridge.required_resources, bridge.delivered_resources + int(quantity))
         bridge.status = "in_progress" if bridge.delivered_resources < bridge.required_resources else "complete"
+        if self.layout is not None:
+            self.layout.refresh_bridge("bridge_bc", bridge.delivered_resources, bridge.required_resources)
         self.update()
         return bridge.status == "complete"
 

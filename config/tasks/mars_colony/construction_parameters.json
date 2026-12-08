@@ -10,7 +10,12 @@
   "site_c_capacity": 16,
   "move_time_per_unit": 4,
   "carry_capacity": 4,
-  "max_size_units": 12,
+  "max_size_units": 6,
+  "default_material_stock": {
+    "_note": "Connector bricks raised 1.5x over the Resource Split Printout (water_line 16+8 -> 24+12, food_line 8 -> 12) because link runs cost bricks by length (Rhyse, Dec 7, 2026). A run's task_condition.materials.stock still overrides.",
+    "pile_a": {"water_line": 24, "food_line": 12},
+    "pile_c": {"water_line": 12}
+  },
   "site_definitions": {
     "site_a": {
       "label": "Site A",
